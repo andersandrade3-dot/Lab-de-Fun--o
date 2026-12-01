@@ -26,7 +26,7 @@ export interface Overlay {
   tone?: 'result' | 'error'
 }
 
-export const TINTS = ['#2563EB', '#C2410C', '#7C3AED', '#0F766E', '#BE185D', '#A16207']
+export const TINTS = ['#1D6FE0', '#C2560A', '#7C3AED', '#0E7C6B', '#B91C68', '#9A6700']
 
 interface Props {
   def: SheetDef
@@ -36,17 +36,30 @@ interface Props {
   overlay: Record<string, Overlay>
   rowState: Record<number, 'used' | 'ignored'>
   tints: Rng[]
-  /** Células de destino sugeridas (ex.: C2:C5), destacadas discretamente */
+  /** Células de destino (ex.: C2:C5 na função SE) */
   targets?: Pt[]
+  /** Permite selecionar intervalo com 2 toques (início e fim), ideal para celular/tablet */
+  twoTapRange?: boolean
   disabled?: boolean
 }
 
-const EXTRA_ROWS = 2
+const EXTRA_ROWS = 1
 const COLS = 4
 
-export default function Spreadsheet({ def, data, sel, onSelect, overlay, rowState, tints, targets, disabled }: Props) {
+export default function Spreadsheet({
+  def,
+  data,
+  sel,
+  onSelect,
+  overlay,
+  rowState,
+  tints,
+  targets,
+  twoTapRange,
+  disabled,
+}: Props) {
   const wrap = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ anchor: Pt; last: Pt } | null>(null)
+  const drag = useRef<{ anchor: Pt; last: Pt; moved: boolean } | null>(null)
   const totalRows = data.cells.length + EXTRA_ROWS
   const dataRows = def.rows.length
 
@@ -69,8 +82,13 @@ export default function Spreadsheet({ def, data, sel, onSelect, overlay, rowStat
     if (!p) return
     e.preventDefault()
     wrap.current?.focus({ preventScroll: true })
-    const anchor = e.shiftKey && sel ? sel.a : p
-    drag.current = { anchor, last: p }
+
+    // Dois toques no modo intervalo (celular/tablet): 1º toque marca início, 2º toque na mesma coluna fecha o intervalo
+    const singlePrev = sel && sel.a.c === sel.f.c && sel.a.r === sel.f.r
+    const extendTwoTap = Boolean(twoTapRange && singlePrev && sel && p.c === sel.a.c && p.r !== sel.a.r && p.r > 0 && sel.a.r > 0)
+    const anchor = (e.shiftKey && sel) || extendTwoTap ? sel!.a : p
+
+    drag.current = { anchor, last: p, moved: extendTwoTap }
     wrap.current?.setPointerCapture(e.pointerId)
     onSelect({ a: anchor, f: p }, false)
   }
@@ -81,6 +99,7 @@ export default function Spreadsheet({ def, data, sel, onSelect, overlay, rowStat
     const p = cellAt(document.elementFromPoint(e.clientX, e.clientY))
     if (!p || (p.c === d.last.c && p.r === d.last.r)) return
     d.last = p
+    d.moved = true
     onSelect({ a: d.anchor, f: p }, false)
   }
 
@@ -122,61 +141,66 @@ export default function Spreadsheet({ def, data, sel, onSelect, overlay, rowStat
   }
 
   const rng = sel ? selRng(sel) : null
-  const single = rng && rng.c1 === rng.c2 && rng.r1 === rng.r2
 
   return (
     <div
       ref={wrap}
-      className="sheet-wrap overflow-x-auto rounded-md border border-line bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+      className="sheet-wrap overflow-x-auto bg-white focus:outline-none"
       tabIndex={0}
       role="grid"
-      aria-label="Planilha de demonstração. Use as setas para mover a seleção e Enter para usar o intervalo."
+      aria-label="Planilha interativa. Toque, arraste ou toque na letra da coluna para selecionar."
       onPointerDown={onDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
       onPointerCancel={onUp}
       onKeyDown={onKey}
     >
-      <table className="w-full min-w-[340px] table-fixed border-collapse text-sm">
+      <table className="w-full table-fixed border-collapse text-xs sm:text-sm">
         <colgroup>
-          <col style={{ width: 44 }} />
+          <col className="w-9 sm:w-11" />
           {Array.from({ length: COLS }, (_, c) => (
             <col key={c} />
           ))}
         </colgroup>
         <thead>
           <tr>
-            <th className="h-7 bg-[#EEF3EF]" />
-            {Array.from({ length: COLS }, (_, c) => (
-              <th
-                key={c}
-                data-colhead={c}
-                title={`Selecionar os dados da coluna ${colName(c)}`}
-                className={`h-7 cursor-pointer bg-[#EEF3EF] text-xs font-semibold text-muted hover:bg-brand-light ${
-                  rng && c >= rng.c1 && c <= rng.c2 ? 'bg-brand-light text-brand-dark' : ''
-                }`}
-              >
-                {colName(c)}
-              </th>
-            ))}
+            <th className="h-8 bg-[#F2F6F3]" />
+            {Array.from({ length: COLS }, (_, c) => {
+              const activeCol = !!rng && c >= rng.c1 && c <= rng.c2
+              return (
+                <th
+                  key={c}
+                  data-colhead={c}
+                  title={`Toque para selecionar os dados da coluna ${colName(c)}`}
+                  className={`h-8 cursor-pointer font-mono text-xs font-semibold transition-colors ${
+                    activeCol
+                      ? 'bg-brand-light text-brand-dark'
+                      : 'bg-[#F2F6F3] text-muted hover:bg-brand-light/70 hover:text-brand-dark'
+                  }`}
+                >
+                  {colName(c)}
+                </th>
+              )
+            })}
           </tr>
         </thead>
         <tbody>
           {Array.from({ length: totalRows }, (_, r) => {
             const state = rowState[r]
+            const activeRow = !!rng && r >= rng.r1 && r <= rng.r2
             return (
               <tr key={r}>
                 <th
-                  className={`h-8 text-xs font-medium ${
+                  className={`h-10 sm:h-9 font-mono text-xs font-medium transition-colors ${
                     state === 'used'
                       ? 'bg-brand text-white'
-                      : rng && r >= rng.r1 && r <= rng.r2
+                      : activeRow
                         ? 'bg-brand-light text-brand-dark'
-                        : 'bg-[#EEF3EF] text-muted'
+                        : 'bg-[#F2F6F3] text-muted'
                   }`}
                 >
                   {state === 'used' ? (
-                    <span className="inline-flex items-center gap-0.5">
+                    <span className="inline-flex items-center justify-center gap-0.5">
                       <Check size={11} aria-label="linha considerada" />
                       {r + 1}
                     </span>
@@ -189,23 +213,44 @@ export default function Spreadsheet({ def, data, sel, onSelect, overlay, rowStat
                   const key = `${colName(c)}${r + 1}`
                   const ov = overlay[key]
                   const isSel = !!rng && inRng(rng, c, r)
-                  const isAnchor = !!sel && sel.a.c === c && sel.a.r === r
+                  const topEdge = isSel && r === rng!.r1
+                  const botEdge = isSel && r === rng!.r2
+                  const leftEdge = isSel && c === rng!.c1
+                  const rightEdge = isSel && c === rng!.c2
+                  const isCorner = botEdge && rightEdge
+
                   const tintIdx = tints.findIndex((t) => inRng(t, c, r))
                   const tint = tintIdx >= 0 ? TINTS[tintIdx % TINTS.length] : null
                   const isTarget = !!targets?.some((t) => t.c === c && t.r === r)
                   const isHeader = r === 0
+
                   let text = ''
                   let num = false
                   if (ov) {
                     text = ov.text
-                    num = ov.tone === 'result' && /^[\d.,\sR$]/.test(ov.text)
+                    num = ov.tone === 'result' && /^[\d.,\sR$-]/.test(ov.text)
                   } else if (typeof raw === 'number') {
                     text = fmtNumber(raw, def.decimals[c])
                     num = true
                   } else if (raw !== null) {
                     text = raw
                   }
-                  const bg = isSel && !single ? '#E8F5EC' : tint ? `${tint}1A` : undefined
+
+                  const edges: string[] = []
+                  if (topEdge) edges.push('inset 0 2px 0 0 #16834A')
+                  if (botEdge) edges.push('inset 0 -2px 0 0 #16834A')
+                  if (leftEdge) edges.push('inset 2px 0 0 0 #16834A')
+                  if (rightEdge) edges.push('inset -2px 0 0 0 #16834A')
+                  if (!isSel && tint) edges.push(`inset 0 0 0 1px ${tint}77`)
+
+                  const bg = isSel
+                    ? '#E8F5EC'
+                    : tint
+                      ? `${tint}14`
+                      : state === 'used' && !isHeader
+                        ? '#E8F5EC'
+                        : undefined
+
                   return (
                     <td
                       key={c}
@@ -213,27 +258,27 @@ export default function Spreadsheet({ def, data, sel, onSelect, overlay, rowStat
                       data-r={r}
                       role="gridcell"
                       aria-selected={isSel}
-                      className={`relative h-8 truncate px-2 ${num ? 'text-right tabular-nums' : 'text-left'} ${
-                        isHeader ? 'bg-[#F7FAF8] font-semibold' : ''
-                      } ${state === 'ignored' && !ov ? 'text-muted/70' : ''} ${state === 'used' && !ov && !isHeader ? 'bg-brand-light' : ''} ${
-                        ov?.tone === 'result' ? 'font-semibold text-brand-dark' : ''
-                      } ${ov?.tone === 'error' ? 'font-semibold text-danger' : ''} ${isTarget && !ov && !isSel ? 'bg-[#FBFDFB]' : ''}`}
+                      className={`relative h-10 sm:h-9 truncate px-2 sm:px-2.5 transition-colors ${
+                        num ? 'text-right font-mono tabular-nums' : 'text-left'
+                      } ${isHeader ? 'bg-[#F8FAF9] font-semibold text-ink' : ''} ${
+                        state === 'ignored' && !ov && !isHeader ? 'text-muted/60' : ''
+                      } ${ov?.tone === 'result' ? 'font-semibold text-brand-dark' : ''} ${
+                        ov?.tone === 'error' ? 'font-semibold text-danger' : ''
+                      }`}
                       style={{
                         backgroundColor: bg,
-                        boxShadow: isAnchor
-                          ? 'inset 0 0 0 2px #16834A'
-                          : isSel && !single
-                            ? 'inset 0 0 0 1px #16834A55'
-                            : tint
-                              ? `inset 0 0 0 1px ${tint}88`
-                              : undefined,
-                        outline: isAnchor && single ? '2px solid #16834A' : undefined,
-                        outlineOffset: -2,
+                        boxShadow: edges.length ? edges.join(', ') : undefined,
                       }}
                     >
                       {text}
-                      {isTarget && !text && (
-                        <span className="pointer-events-none absolute inset-1 rounded-sm border border-dashed border-line" />
+                      {isTarget && !text && !isSel && (
+                        <span className="pointer-events-none absolute inset-1.5 rounded border border-dashed border-brand/40 bg-brand-light/30" />
+                      )}
+                      {isCorner && (
+                        <span
+                          aria-hidden
+                          className="pointer-events-none absolute -bottom-[3px] -right-[3px] z-10 h-2 w-2 rounded-[1px] border border-white bg-brand"
+                        />
                       )}
                     </td>
                   )

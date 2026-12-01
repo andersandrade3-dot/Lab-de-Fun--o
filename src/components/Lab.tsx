@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Check, CircleDot, Eraser, Lightbulb, MousePointerClick, Play, Undo2 } from 'lucide-react'
+import { ArrowRight, Check, Lightbulb, MousePointerClick, Play, RotateCcw, Undo2 } from 'lucide-react'
 import { buildSheet, type ModuleDef, type Step } from '../content/modules'
 import { DISPLAY_NAME, makeMatcher, parseNumberPtBR, toFnId } from '../engine/evaluate'
 import { fmtResult, fmtVal } from '../engine/format'
@@ -7,7 +7,7 @@ import { calcOnly, checkCondition, rangeProblem, validate, type Feedback, type S
 import { currentArg, formulaRanges, isPointingContext, shiftFormula } from '../engine/guide'
 import { addrStr, parseAddr, parseRangeStr, rangeStr, sameRng } from '../engine/refs'
 import type { TaskProgress } from '../storage/types'
-import Spreadsheet, { selRng, TINTS, type Overlay, type Sel } from './Spreadsheet'
+import Spreadsheet, { selRng, TINTS, type Overlay, type Pt, type Sel } from './Spreadsheet'
 import FeedbackPanel from './FeedbackPanel'
 
 type Mode = 'guided' | 'free'
@@ -24,6 +24,7 @@ interface Props {
   kind: 'demo' | 'practice'
   progress: TaskProgress
   onVerified: (e: VerifyEvent) => void
+  nextAction?: { label: string; onClick: () => void }
 }
 
 interface Snapshot {
@@ -55,7 +56,7 @@ function stripQuotes(s: string): string {
   return t.length >= 2 && t.startsWith('"') && t.endsWith('"') ? t.slice(1, -1) : t
 }
 
-export default function Lab({ mod, kind, progress, onVerified }: Props) {
+export default function Lab({ mod, kind, progress, onVerified, nextAction }: Props) {
   const task = mod[kind]
   const spec = task.spec
   const isSe = spec.kind === 'se'
@@ -70,10 +71,10 @@ export default function Lab({ mod, kind, progress, onVerified }: Props) {
   const [fb, setFb] = useState<Feedback | null>(null)
   const [filled, setFilled] = useState(false)
   const [sel, setSel] = useState<Sel | null>(null)
-  const [caret, setCaret] = useState(0)
+  const [caret, setCaret] = useState(progress.formula.length)
   const [hintLevel, setHintLevel] = useState(0)
 
-  // estado do modo guiado
+  // Estado do modo guiado
   const [si, setSi] = useState(0)
   const [head, setHead] = useState(head0)
   const [args, setArgs] = useState<string[]>([])
@@ -83,6 +84,8 @@ export default function Lab({ mod, kind, progress, onVerified }: Props) {
 
   const inputRef = useRef<HTMLInputElement>(null)
   const pendingCaret = useRef<number | null>(null)
+  // Permite 2 toques no modo livre para montar intervalo (ex.: toca A2, depois toca A6 -> A2:A6)
+  const lastPointRef = useRef<{ start: number; len: number; pt: Pt } | null>(null)
 
   const targetColName = spec.kind === 'se' ? task.sheet.headers[spec.targetCol] || 'Classificação' : ''
   const targetRangeLabel =
@@ -187,6 +190,7 @@ export default function Lab({ mod, kind, progress, onVerified }: Props) {
     setStepMsg(null)
     setStepInput('')
     setHintLevel(0)
+    lastPointRef.current = null
   }, [head0])
 
   const switchMode = (m: Mode) => {
@@ -195,7 +199,25 @@ export default function Lab({ mod, kind, progress, onVerified }: Props) {
     setMode(m)
   }
 
+  const insertToken = (tok: string) => {
+    lastPointRef.current = null
+    const input = inputRef.current
+    const start = input?.selectionStart ?? formula.length
+    const end = input?.selectionEnd ?? formula.length
+    const next = formula.slice(0, start) + tok + formula.slice(end)
+    pendingCaret.current = start + tok.length
+    setFormula(next)
+    setCaret(start + tok.length)
+  }
+
   // ---------- seleção ----------
+  const stepKinds = steps?.map((s) => s.kind) ?? []
+  const guidedDone = steps ? si >= steps.length : false
+  const curStep = steps && !guidedDone ? steps[si] : null
+
+  const expectsMultiRange =
+    mode === 'guided' && curStep?.kind === 'range' && curStep.expected !== 'testCell'
+
   const onSelect = (s: Sel, commit: boolean) => {
     setSel(s)
     if (!commit || mode === 'guided') return
@@ -204,21 +226,49 @@ export default function Lab({ mod, kind, progress, onVerified }: Props) {
     const input = inputRef.current
     const start = input?.selectionStart ?? formula.length
     const end = input?.selectionEnd ?? formula.length
+
+    // 2º toque na mesma coluna no modo livre: estende A2 -> A2:A6 automaticamente (ótimo no celular!)
+    const prev = lastPointRef.current
+    if (
+      !isSe &&
+      single &&
+      prev &&
+      start === prev.start + prev.len &&
+      g.c1 === prev.pt.c &&
+      g.r1 !== prev.pt.r &&
+      g.r1 > 0 &&
+      prev.pt.r > 0
+    ) {
+      const upgraded = rangeStr({
+        c1: prev.pt.c,
+        r1: Math.min(prev.pt.r, g.r1),
+        c2: g.c1,
+        r2: Math.max(prev.pt.r, g.r1),
+      })
+      const next = formula.slice(0, prev.start) + upgraded + formula.slice(start)
+      pendingCaret.current = prev.start + upgraded.length
+      lastPointRef.current = null
+      setFormula(next)
+      setSel({ a: prev.pt, f: { c: g.c1, r: g.r1 } })
+      return
+    }
+
     if (isPointingContext(formula, start)) {
       const ref = rangeStr(g)
       pendingCaret.current = start + ref.length
       setFormula(formula.slice(0, start) + ref + formula.slice(end))
+      lastPointRef.current = single && !isSe ? { start, len: ref.length, pt: { c: g.c1, r: g.r1 } } : null
       setStepMsg(null)
     } else if (isSe && single && spec.kind === 'se' && g.c1 === spec.targetCol && spec.targetRows.includes(g.r1)) {
       setTarget(addrStr(g.c1, g.r1))
       setFb(null)
+      lastPointRef.current = null
+    } else {
+      lastPointRef.current = null
     }
   }
 
   // ---------- modo guiado ----------
-  const stepKinds = steps?.map((s) => s.kind) ?? []
-  const guidedDone = steps ? si >= steps.length : false
-
   const buildGuided = (h: string, a: string[], nextIdx: number): string => {
     if (!h) return ''
     const nextKind = stepKinds[nextIdx]
@@ -237,6 +287,7 @@ export default function Lab({ mod, kind, progress, onVerified }: Props) {
     setSi(si + 1)
     setStepMsg(null)
     setStepInput('')
+    setSel(null)
     setFormula(buildGuided(nh, na, si + 1))
     setFb(null)
   }
@@ -260,7 +311,7 @@ export default function Lab({ mod, kind, progress, onVerified }: Props) {
     setStepMsg(null)
     switch (step.kind) {
       case 'target': {
-        if (!sel || spec.kind !== 'se') return setStepMsg(`Clique em uma célula da coluna ${targetColName} na planilha.`)
+        if (!sel || spec.kind !== 'se') return setStepMsg(`Toque em uma célula da coluna ${targetColName}.`)
         const g = selRng(sel)
         const ok = g.c1 === g.c2 && g.r1 === g.r2 && g.c1 === spec.targetCol && spec.targetRows.includes(g.r1)
         if (!ok) return setStepMsg(`Escolha uma única célula da coluna ${targetColName} (${targetRangeLabel}).`)
@@ -269,7 +320,7 @@ export default function Lab({ mod, kind, progress, onVerified }: Props) {
       case 'start':
         return advance({ head: `=${mod.name}(` })
       case 'range': {
-        if (!sel) return setStepMsg('Selecione primeiro as células na planilha (clique ou arraste).')
+        if (!sel) return setStepMsg('Selecione primeiro as células na planilha.')
         const g = selRng(sel)
         let expected
         if (step.expected === 'testCell') {
@@ -281,7 +332,7 @@ export default function Lab({ mod, kind, progress, onVerified }: Props) {
         const expSingle = expected.c1 === expected.c2 && expected.r1 === expected.r2
         if (expSingle) {
           return setStepMsg(
-            `Para ${step.role}, selecione uma única célula: ${rangeStr(expected)}, na mesma linha da célula de destino. Você selecionou ${rangeStr(g)}.`,
+            `Para ${step.role}, selecione a célula ${rangeStr(expected)} (mesma linha de ${target}). Você selecionou ${rangeStr(g)}.`,
           )
         }
         return setStepMsg(rangeProblem(g, expected, data, step.role))
@@ -300,7 +351,7 @@ export default function Lab({ mod, kind, progress, onVerified }: Props) {
         if (v !== step.literal) {
           return setStepMsg(
             v.toLowerCase() === step.literal.toLowerCase()
-              ? `Digite exatamente ${step.literal}, com as letras maiúsculas e os acentos do enunciado.`
+              ? `Digite exatamente ${step.literal} (maiúsculas e acentos).`
               : `Para este desafio, o resultado deve ser ${step.literal}.`,
           )
         }
@@ -315,7 +366,7 @@ export default function Lab({ mod, kind, progress, onVerified }: Props) {
         const me = makeMatcher(step.crit.value)
         if (!step.crit.probes.every((p) => m(p) === me(p))) {
           return setStepMsg(
-            `O critério ${isNum ? raw : `"${raw}"`} não corresponde ao pedido (${step.crit.human}).${step.ops ? ' Confira o operador (>, <, >=, <=, =, <>) e o número.' : ''}`,
+            `O critério ${isNum ? raw : `"${raw}"`} não corresponde ao pedido (${step.crit.human}).${step.ops ? ' Confira o operador e o número.' : ''}`,
           )
         }
         return advance({ args: [...args, isNum ? raw : `"${raw}"`] })
@@ -334,7 +385,15 @@ export default function Lab({ mod, kind, progress, onVerified }: Props) {
   // ---------- modo livre ----------
   const verifyFree = () => {
     if (!formula.trim()) {
-      setFb({ status: 'empty', ok: false, title: 'Fórmula vazia', messages: [{ type: 'info', text: 'Digite uma fórmula na barra de fórmulas. Ela começa com =.' }], value: null, trace: null, explanation: [] })
+      setFb({
+        status: 'empty',
+        ok: false,
+        title: 'Fórmula vazia',
+        messages: [{ type: 'info', text: 'Digite uma fórmula começando com =.' }],
+        value: null,
+        trace: null,
+        explanation: [],
+      })
       return
     }
     run(formula, target, true)
@@ -342,33 +401,220 @@ export default function Lab({ mod, kind, progress, onVerified }: Props) {
 
   // ---------- renderização ----------
   const g = sel ? selRng(sel) : null
+  const singleSel = Boolean(g && g.c1 === g.c2 && g.r1 === g.r2)
   const nameBox = g ? rangeStr(g) : target ?? resultAddr ?? ''
-  const curStep = steps && !guidedDone ? steps[si] : null
   const selText = g ? rangeStr(g) : ''
   const guide = mode === 'free' ? currentArg(formula, caret) : null
-  const ok = fb?.ok === true
+  const resultText = fb && fb.value !== null ? (isSe ? `"${fmtVal(fb.value)}"` : fmtResult(fb.value, task.unit)) : ''
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(320px,410px)]">
-      <div className="min-w-0 space-y-3">
-        <div className="card p-4">
-          <h3 className="text-base font-semibold">{task.title}</h3>
-          <p className="mt-1 text-sm text-muted">{task.scenario}</p>
-          <p className="mt-2 rounded-md bg-brand-light px-3 py-2 text-sm font-medium text-brand-dark">
-            Desafio: {task.challenge}
-          </p>
+    <div className="calc-window overflow-hidden">
+      {/* 1. Faixa do desafio */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-[#FAFBF9] px-3.5 py-2.5 sm:px-4">
+        <div className="min-w-0 flex-1 text-xs sm:text-sm">
+          <span className="font-semibold text-brand-dark">Desafio: </span>
+          <span className="text-ink">{task.challenge}</span>
         </div>
-
-        {/* Barra de fórmulas */}
-        <div className="card flex flex-wrap items-center gap-2 p-2">
+        {steps && (
           <div
-            className="min-w-[72px] rounded-md border border-line bg-surface px-2 py-1.5 text-center font-mono text-sm font-medium"
+            className="inline-flex shrink-0 rounded-lg border border-line bg-white p-0.5 text-xs"
+            role="tablist"
+            aria-label="Modo de construção"
+          >
+            {(['guided', 'free'] as Mode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="tab"
+                aria-selected={mode === m}
+                onClick={() => switchMode(m)}
+                className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                  mode === m ? 'bg-brand text-white' : 'text-muted hover:text-ink'
+                }`}
+              >
+                {m === 'guided' ? 'Guiado' : 'Digitar'}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* 2. Assistente contextual ao vivo (informa na hora da interação o que fazer) */}
+      <div className="border-b border-brand/20 bg-brand-light/65 px-3.5 py-3 sm:px-4">
+        {mode === 'guided' && steps && (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="rounded-full bg-brand px-2 py-0.5 text-[11px] font-semibold text-white">
+                  {guidedDone ? 'Concluído' : `Passo ${si + 1} de ${steps.length}`}
+                </span>
+                <div className="flex items-center gap-1" aria-hidden>
+                  {steps.map((_, i) => (
+                    <span
+                      key={i}
+                      className={`h-1.5 rounded-full transition-all ${
+                        i < si ? 'w-4 bg-brand' : i === si ? 'w-6 bg-brand-dark' : 'w-2 bg-brand/25'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+              {history.length > 0 && (
+                <button
+                  type="button"
+                  onClick={undo}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-brand-dark hover:bg-brand-light"
+                >
+                  <Undo2 size={13} aria-hidden /> Desfazer
+                </button>
+              )}
+            </div>
+
+            {curStep ? (
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-ink">{curStep.prompt}</p>
+                  {expectsMultiRange && (
+                    <p className="mt-0.5 text-xs text-muted">
+                      {singleSel && g
+                        ? `${selText} marcado — toque na última célula ou toque na letra da coluna.`
+                        : 'Arraste, toque no início e no fim, ou toque na letra da coluna.'}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {(curStep.kind === 'range' || curStep.kind === 'target') && (
+                    <button
+                      type="button"
+                      className="btn btn-primary w-full sm:w-auto"
+                      disabled={!sel}
+                      onClick={() => applyStep(curStep)}
+                    >
+                      <MousePointerClick size={15} aria-hidden />
+                      {sel ? `Usar ${selText}` : 'Selecione na planilha'}
+                    </button>
+                  )}
+
+                  {curStep.kind === 'start' && (
+                    <button type="button" className="btn btn-primary w-full sm:w-auto" onClick={() => applyStep(curStep)}>
+                      Inserir <span className="font-mono">={mod.name}(</span>
+                    </button>
+                  )}
+
+                  {curStep.kind === 'close' && (
+                    <button type="button" className="btn btn-primary w-full sm:w-auto" onClick={() => applyStep(curStep)}>
+                      Fechar <span className="font-mono">)</span> e calcular
+                    </button>
+                  )}
+
+                  {(curStep.kind === 'condition' || curStep.kind === 'literal' || curStep.kind === 'criterion') && (
+                    <div className="flex w-full flex-col gap-1.5 sm:w-auto">
+                      {curStep.kind === 'criterion' && curStep.ops && (
+                        <div className="flex flex-wrap gap-1">
+                          {['>', '<', '>=', '<=', '=', '<>'].map((op) => (
+                            <button
+                              key={op}
+                              type="button"
+                              className="rounded-md border border-line bg-white px-2 py-1 font-mono text-xs font-semibold text-ink hover:border-brand hover:bg-brand-light"
+                              onClick={() => setStepInput((v) => op + v.replace(/^(<>|<=|>=|<|>|=)/, ''))}
+                            >
+                              {op}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1.5">
+                        {curStep.kind === 'condition' && (
+                          <span className="inline-flex h-9 items-center rounded-lg border border-line bg-white px-2.5 font-mono text-sm font-semibold text-brand-dark">
+                            {targetRow !== null && spec.kind === 'se' ? addrStr(spec.testCol, targetRow) : 'B2'}
+                          </span>
+                        )}
+                        <input
+                          id="step-input"
+                          aria-label={curStep.kind === 'condition' ? 'Condição' : curStep.label}
+                          value={stepInput}
+                          onChange={(e) => setStepInput(e.target.value)}
+                          onKeyDown={(e) => e.key === 'Enter' && applyStep(curStep)}
+                          placeholder={curStep.kind === 'literal' ? curStep.literal : curStep.placeholder}
+                          spellCheck={false}
+                          autoComplete="off"
+                          className="h-9 min-w-[110px] flex-1 rounded-lg border border-line bg-white px-3 font-mono text-sm focus:border-brand focus:outline-none sm:w-40"
+                        />
+                        <button type="button" className="btn btn-primary h-9" onClick={() => applyStep(curStep)}>
+                          Inserir <ArrowRight size={14} aria-hidden />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 text-sm font-medium text-brand-dark">
+                <Check size={16} aria-hidden />
+                Fórmula montada. Veja o resultado e a explicação abaixo.
+              </div>
+            )}
+
+            {stepMsg && (
+              <p className="pop rounded-lg border border-[#efd29a] bg-warn-light px-3 py-2 text-xs font-medium text-ink sm:text-sm" role="alert">
+                {stepMsg}
+              </p>
+            )}
+          </div>
+        )}
+
+        {mode === 'free' && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <LiveCoach
+                  mod={mod}
+                  formula={formula}
+                  guide={guide}
+                  target={target}
+                  isSe={isSe}
+                  targetColName={targetColName}
+                  targetRangeLabel={targetRangeLabel}
+                />
+              </div>
+              {kind === 'practice' && hintLevel < task.hints.length && (
+                <button
+                  type="button"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface"
+                  onClick={() => setHintLevel((n) => n + 1)}
+                >
+                  <Lightbulb size={14} className="text-warn" aria-hidden />
+                  Dica {hintLevel > 0 ? `(${hintLevel}/${task.hints.length})` : ''}
+                </button>
+              )}
+            </div>
+
+            {kind === 'practice' && hintLevel > 0 && (
+              <div className="space-y-1">
+                {task.hints.slice(0, hintLevel).map((h, i) => (
+                  <p key={i} className="fade-in flex items-start gap-2 rounded-lg bg-white/90 px-3 py-1.5 text-xs text-ink sm:text-sm">
+                    <Lightbulb size={14} className="mt-0.5 shrink-0 text-warn" aria-hidden />
+                    <span>{h}</span>
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 3. Barra de fórmulas integrada */}
+      <div className="border-b border-line bg-white px-3 py-2 sm:px-3.5">
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <div
+            className="flex h-9 min-w-[60px] items-center justify-center rounded-lg border border-line bg-surface px-2 font-mono text-xs font-semibold text-ink sm:min-w-[74px] sm:text-sm"
             aria-label="Caixa de nome: célula ou intervalo selecionado"
-            title="Caixa de nome: célula ou intervalo selecionado"
+            title="Célula ou intervalo selecionado"
           >
             {nameBox || '—'}
           </div>
-          <span className="font-mono text-sm italic text-muted" aria-hidden>
+          <span className="font-mono text-sm font-semibold italic text-muted" aria-hidden>
             fx
           </span>
           <input
@@ -376,6 +622,7 @@ export default function Lab({ mod, kind, progress, onVerified }: Props) {
             value={formula}
             readOnly={mode === 'guided'}
             onChange={(e) => {
+              lastPointRef.current = null
               setFormula(e.target.value)
               setCaret(e.target.selectionStart ?? e.target.value.length)
             }}
@@ -390,241 +637,91 @@ export default function Lab({ mod, kind, progress, onVerified }: Props) {
             autoComplete="off"
             autoCapitalize="off"
             aria-label="Barra de fórmulas"
-            placeholder={mode === 'guided' ? 'A fórmula será montada pelos passos ao lado' : `Digite a fórmula, por exemplo =${mod.name}(`}
-            className="min-w-[160px] flex-1 rounded-md border border-line bg-white px-3 py-1.5 font-mono text-sm read-only:bg-surface focus:border-brand focus:outline-none"
+            placeholder={mode === 'guided' ? 'A fórmula aparece aqui conforme você avança' : `=${mod.name}(...`}
+            className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-white px-2.5 font-mono text-xs read-only:bg-surface/70 focus:border-brand focus:outline-none sm:px-3 sm:text-sm"
           />
           {mode === 'free' && (
-            <button type="button" className="btn btn-primary" onClick={verifyFree}>
-              <Play size={15} aria-hidden /> Verificar
+            <button type="button" className="btn btn-primary h-9 px-3 text-xs sm:text-sm" onClick={verifyFree}>
+              <Play size={14} aria-hidden />
+              <span className="hidden sm:inline">Verificar</span>
+              <span className="sm:hidden">OK</span>
             </button>
           )}
-          <button type="button" className="btn" onClick={reset} title="Limpar a fórmula e reiniciar esta atividade">
-            <Eraser size={15} aria-hidden /> Limpar e reiniciar
+          <button
+            type="button"
+            className="btn h-9 px-2.5 text-muted hover:text-ink"
+            onClick={reset}
+            title="Limpar e reiniciar"
+            aria-label="Limpar e reiniciar"
+          >
+            <RotateCcw size={15} aria-hidden />
           </button>
         </div>
 
-        {isSe && (
-          <p className="text-xs text-muted">
-            Célula de destino:{' '}
-            <span className="font-mono font-medium text-ink">{target ?? 'nenhuma escolhida'}</span>
-            {mode === 'free' && !target ? ` — clique em uma célula da coluna ${targetColName} (${targetRangeLabel}).` : ''}
-          </p>
+        {/* Atalhos rápidos de digitação (essencial no celular/tablet) */}
+        {mode === 'free' && (
+          <div className="mt-2 flex flex-wrap items-center gap-1" aria-label="Atalhos de fórmula">
+            {!formula.trim().startsWith('=') && (
+              <button
+                type="button"
+                onClick={() => insertToken(`=${mod.name}(`)}
+                className="rounded-md border border-brand/30 bg-brand-light px-2 py-1 font-mono text-xs font-semibold text-brand-dark hover:bg-[#d8efdf]"
+              >
+                ={mod.name}(
+              </button>
+            )}
+            {[';', '"', ')', '<', '>', '>=', '<=', '<>'].map((tok) => (
+              <button
+                key={tok}
+                type="button"
+                onClick={() => insertToken(tok)}
+                className="min-w-[30px] rounded-md border border-line bg-surface px-2 py-1 font-mono text-xs font-semibold text-ink hover:border-brand/40 hover:bg-brand-light"
+              >
+                {tok}
+              </button>
+            ))}
+            <span className="ml-auto hidden text-[11px] text-muted sm:inline">
+              Toque em células ou na letra da coluna para inserir intervalos
+            </span>
+          </div>
         )}
-
-        <Spreadsheet
-          def={task.sheet}
-          data={data}
-          sel={sel}
-          onSelect={onSelect}
-          overlay={overlay}
-          rowState={rowState}
-          tints={tints}
-          targets={isSe ? targetPts : undefined}
-        />
-
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-3 w-3 rounded-sm border border-brand/40 bg-brand-light" /> linha considerada
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-3 w-3 rounded-sm border border-line bg-white" /> linha ignorada (texto esmaecido)
-          </span>
-          <span>Clique ou arraste para selecionar. Clique na letra da coluna para selecionar os dados dela.</span>
-        </div>
-
-        {/* Resultado */}
-        <div className="card flex flex-wrap items-center justify-between gap-3 p-4" aria-live="polite">
-          <div>
-            <div className="text-xs font-semibold uppercase tracking-wide text-muted">Resultado</div>
-            <div className={`mt-0.5 text-2xl font-semibold tabular-nums ${ok ? 'text-brand-dark' : 'text-ink'}`}>
-              {fb && fb.value !== null ? (isSe ? `"${fmtVal(fb.value)}"` : fmtResult(fb.value, task.unit)) : '—'}
-            </div>
-          </div>
-          <div className="min-w-0 max-w-md text-right font-mono text-xs text-muted [overflow-wrap:anywhere]">
-            {formula || 'Nenhuma fórmula ainda'}
-          </div>
-        </div>
       </div>
 
-      <aside className="min-w-0 space-y-3">
-        <section className="card p-4">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">{kind === 'demo' ? 'Orientação' : 'Prática orientada'}</h3>
-            {steps && (
-              <div className="inline-flex rounded-md border border-line p-0.5 text-xs" role="tablist" aria-label="Modo de construção">
-                {(['guided', 'free'] as Mode[]).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    role="tab"
-                    aria-selected={mode === m}
-                    onClick={() => switchMode(m)}
-                    className={`rounded px-2.5 py-1 font-medium ${mode === m ? 'bg-brand text-white' : 'text-muted hover:text-ink'}`}
-                  >
-                    {m === 'guided' ? 'Por etapas' : 'Digitar fórmula'}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+      {/* 4. Planilha interativa */}
+      <Spreadsheet
+        def={task.sheet}
+        data={data}
+        sel={sel}
+        onSelect={onSelect}
+        overlay={overlay}
+        rowState={rowState}
+        tints={tints}
+        targets={isSe ? targetPts : undefined}
+        twoTapRange={expectsMultiRange}
+      />
 
-          {mode === 'guided' && steps && (
-            <div className="mt-3">
-              <ol className="space-y-1.5">
-                {steps.map((s, i) => {
-                  const state = i < si ? 'done' : i === si ? 'current' : 'todo'
-                  return (
-                    <li
-                      key={i}
-                      className={`flex gap-2 rounded-md px-2 py-1.5 text-sm ${state === 'current' ? 'bg-brand-light font-medium' : ''} ${state === 'todo' ? 'text-muted' : ''}`}
-                    >
-                      <span className="mt-0.5 shrink-0">
-                        {state === 'done' ? (
-                          <Check size={15} className="text-brand" aria-label="concluído" />
-                        ) : state === 'current' ? (
-                          <CircleDot size={15} className="text-brand" aria-label="passo atual" />
-                        ) : (
-                          <span className="inline-block h-[15px] w-[15px] rounded-full border border-line" aria-hidden />
-                        )}
-                      </span>
-                      <span>{s.prompt}</span>
-                    </li>
-                  )
-                })}
-              </ol>
-
-              {curStep && (
-                <div className="pop mt-3 space-y-2 border-t border-line pt-3">
-                  {(curStep.kind === 'range' || curStep.kind === 'target') && (
-                    <button type="button" className="btn btn-primary w-full" disabled={!sel} onClick={() => applyStep(curStep)}>
-                      <MousePointerClick size={15} aria-hidden />
-                      {sel ? `Usar a seleção ${selText}` : 'Selecione células na planilha'}
-                    </button>
-                  )}
-                  {curStep.kind === 'start' && (
-                    <button type="button" className="btn btn-primary w-full" onClick={() => applyStep(curStep)}>
-                      Inserir <span className="font-mono">={mod.name}(</span>
-                    </button>
-                  )}
-                  {curStep.kind === 'close' && (
-                    <button type="button" className="btn btn-primary w-full" onClick={() => applyStep(curStep)}>
-                      Fechar a fórmula com <span className="font-mono">)</span> e verificar
-                    </button>
-                  )}
-                  {(curStep.kind === 'condition' || curStep.kind === 'literal' || curStep.kind === 'criterion') && (
-                    <div>
-                      {curStep.kind !== 'condition' && (
-                        <label className="mb-1 block text-xs font-medium text-muted" htmlFor="step-input">
-                          {curStep.label}
-                        </label>
-                      )}
-                      {curStep.kind === 'criterion' && curStep.ops && (
-                        <div className="mb-1.5 flex flex-wrap gap-1">
-                          {['>', '<', '>=', '<=', '=', '<>'].map((op) => (
-                            <button
-                              key={op}
-                              type="button"
-                              className="rounded border border-line bg-white px-2 py-0.5 font-mono text-xs hover:bg-brand-light"
-                              onClick={() => setStepInput((v) => op + v.replace(/^(<>|<=|>=|<|>|=)/, ''))}
-                            >
-                              {op}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      <div className="flex gap-2">
-                        {curStep.kind === 'condition' && (
-                          <span className="inline-flex items-center rounded-md border border-line bg-surface px-2 font-mono text-sm">
-                            {targetRow !== null && spec.kind === 'se' ? addrStr(spec.testCol, targetRow) : 'B2'}
-                          </span>
-                        )}
-                        <input
-                          id="step-input"
-                          value={stepInput}
-                          onChange={(e) => setStepInput(e.target.value)}
-                          onKeyDown={(e) => e.key === 'Enter' && applyStep(curStep)}
-                          placeholder={curStep.kind === 'literal' ? curStep.literal : curStep.placeholder}
-                          spellCheck={false}
-                          autoComplete="off"
-                          className="min-w-0 flex-1 rounded-md border border-line bg-white px-3 py-1.5 font-mono text-sm focus:border-brand focus:outline-none"
-                        />
-                        <button type="button" className="btn btn-primary" onClick={() => applyStep(curStep)}>
-                          <ArrowRight size={15} aria-hidden /> Inserir
-                        </button>
-                      </div>
-                      {curStep.kind !== 'condition' && (
-                        <p className="mt-1 text-xs text-muted">
-                          Textos e condições ficam entre aspas na fórmula. Se você não digitar as aspas, o laboratório as acrescenta.
-                        </p>
-                      )}
-                    </div>
-                  )}
-                  {stepMsg && (
-                    <p className="rounded-md border border-[#f0d9a8] bg-warn-light px-3 py-2 text-sm" role="alert">
-                      {stepMsg}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {guidedDone && !ok && (
-                <p className="mt-3 border-t border-line pt-3 text-sm text-muted">
-                  Fórmula montada. Veja o feedback abaixo; se precisar, use “Desfazer” ou “Limpar e reiniciar”.
-                </p>
-              )}
-              <div className="mt-3 flex gap-2">
-                <button type="button" className="btn" onClick={undo} disabled={history.length === 0}>
-                  <Undo2 size={15} aria-hidden /> Desfazer último passo
-                </button>
-              </div>
-            </div>
-          )}
-
-          {mode === 'free' && (
-            <div className="mt-3 space-y-3 text-sm">
-              <LiveGuide mod={mod} formula={formula} guide={guide} target={target} isSe={isSe} targetColName={targetColName} />
-              {steps === undefined && (
-                <p className="text-xs text-muted">
-                  Dica: clique em uma célula ou arraste sobre um intervalo para inserir a referência na fórmula, como no Calc.
-                </p>
-              )}
-              {kind === 'practice' && (
-                <div>
-                  {task.hints.slice(0, hintLevel).map((h, i) => (
-                    <p key={i} className="fade-in mb-1.5 flex gap-2 rounded-md bg-surface px-3 py-2">
-                      <Lightbulb size={15} className="mt-0.5 shrink-0 text-warn" aria-hidden />
-                      <span>{h}</span>
-                    </p>
-                  ))}
-                  {hintLevel < task.hints.length && (
-                    <button type="button" className="btn" onClick={() => setHintLevel((n) => n + 1)}>
-                      <Lightbulb size={15} aria-hidden /> {hintLevel === 0 ? 'Pedir uma dica' : 'Pedir outra dica'} ({hintLevel}/{task.hints.length})
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-
-        <FeedbackPanel
-          fb={fb}
-          resultNote={task.resultNote}
-          onFill={isSe ? () => setFilled(true) : undefined}
-          filled={filled}
-        />
-      </aside>
+      {/* 5. Resultado + Feedback + Próxima ação */}
+      <FeedbackPanel
+        fb={fb}
+        resultText={resultText}
+        resultNote={task.resultNote}
+        formula={formula}
+        onFill={isSe ? () => setFilled(true) : undefined}
+        filled={filled}
+        nextAction={nextAction}
+      />
     </div>
   )
 }
 
-function LiveGuide({
+function LiveCoach({
   mod,
   formula,
   guide,
   target,
   isSe,
   targetColName,
+  targetRangeLabel,
 }: {
   mod: ModuleDef
   formula: string
@@ -632,36 +729,38 @@ function LiveGuide({
   target: string | null
   isSe: boolean
   targetColName: string
+  targetRangeLabel: string
 }) {
   const name = mod.name
   if (isSe && !target) {
     return (
-      <p className="rounded-md bg-surface px-3 py-2">
-        <strong>Passo 1.</strong> Clique na célula onde o resultado deve aparecer (primeira linha de dados da coluna {targetColName}).
+      <p className="text-sm font-medium text-ink">
+        <span className="font-semibold text-brand-dark">1º passo:</span> toque na célula da coluna{' '}
+        <strong>{targetColName}</strong> ({targetRangeLabel}) onde o resultado ficará.
       </p>
     )
   }
   if (!formula.trim().startsWith('=')) {
     return (
-      <p className="rounded-md bg-surface px-3 py-2">
-        Clique na barra de fórmulas e digite <span className="font-mono font-medium">={name}(</span> para começar. Toda fórmula começa com =.
+      <p className="text-sm font-medium text-ink">
+        Comece tocando em <span className="font-mono font-semibold text-brand-dark">={name}(</span> ou digitando na barra de fórmulas.
       </p>
     )
   }
   if (!guide) {
     return (
-      <p className="rounded-md bg-surface px-3 py-2">
+      <p className="text-sm font-medium text-ink">
         {formula.trim().endsWith(')')
-          ? 'Fórmula escrita. Pressione Enter ou clique em Verificar.'
-          : <>Digite o nome da função e abra o parêntese: <span className="font-mono font-medium">={name}(</span></>}
+          ? 'Fórmula pronta — pressione Enter ou clique em Verificar.'
+          : <>Abra o parêntese após o nome da função: <span className="font-mono font-semibold">={name}(</span></>}
       </p>
     )
   }
   const id = toFnId(guide.fn)
   if (id !== mod.fn) {
     return (
-      <p className="rounded-md bg-warn-light px-3 py-2">
-        Esta atividade usa a função <strong>{name}</strong>. Confira o nome digitado.
+      <p className="text-sm font-medium text-warn">
+        Esta etapa usa a função <strong className="font-mono">{name}</strong>.
       </p>
     )
   }
@@ -669,27 +768,24 @@ function LiveGuide({
   const names = Array.from({ length: count }, (_, i) => argNameAt(mod, i).name)
   const cur = argNameAt(mod, guide.index)
   return (
-    <div className="space-y-2">
-      <div className="rounded-md border border-line bg-surface px-3 py-2 font-mono text-xs leading-relaxed [overflow-wrap:anywhere]">
-        ={DISPLAY_NAME[mod.fn]}(
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-1 font-mono text-xs">
+        <span className="font-semibold text-brand-dark">={DISPLAY_NAME[mod.fn]}(</span>
         {names.map((n, i) => (
-          <span key={i}>
+          <span key={i} className="inline-flex items-center">
             <span
-              className={i === guide.index ? 'rounded px-1 font-semibold text-white' : 'text-muted'}
+              className={`rounded px-1.5 py-0.5 ${i === guide.index ? 'font-semibold text-white' : 'text-muted'}`}
               style={i === guide.index ? { background: TINTS[i % TINTS.length] } : undefined}
             >
               {n}
             </span>
-            {i < names.length - 1 ? '; ' : ''}
+            {i < names.length - 1 && <span className="text-muted">;</span>}
           </span>
         ))}
-        )
+        <span className="font-semibold text-brand-dark">)</span>
       </div>
-      <p>
-        <strong>
-          Argumento {guide.index + 1}: {cur.name}.
-        </strong>{' '}
-        {cur.desc}
+      <p className="text-xs text-ink sm:text-sm">
+        <strong className="text-brand-dark">Agora informe {cur.name}:</strong> {cur.desc}
       </p>
     </div>
   )

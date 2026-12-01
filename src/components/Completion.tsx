@@ -20,28 +20,26 @@ export default function Completion() {
     return () => {
       cancelled = true
     }
-    // emite uma única vez ao abrir a tela
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   if (!record) return null
   return (
-    <main className="mx-auto max-w-3xl px-4 py-10">
-      <div className="card fade-in p-8 text-center">
+    <main className="mx-auto max-w-2xl px-4 py-10">
+      <div className="panel fade-in p-6 text-center sm:p-8">
         <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-brand-light text-brand">
-          <CheckCircle2 size={28} aria-hidden />
+          <CheckCircle2 size={26} aria-hidden />
         </span>
-        <h1 className="mt-4 text-2xl font-semibold tracking-tight">Laboratório concluído</h1>
-        <p className="mx-auto mt-2 max-w-lg text-sm text-muted">
-          {record.name}, você realizou as atividades das seis funções. Na análise da base de dados no LibreOffice Calc, você usará as mesmas fórmulas
-          com intervalos maiores.
+        <h1 className="mt-4 text-2xl font-bold tracking-tight">Laboratório concluído</h1>
+        <p className="mx-auto mt-1.5 max-w-md text-sm text-muted">
+          {record.name}, você concluiu as seis funções e já pode emitir seu comprovante.
         </p>
 
-        <ul className="mx-auto mt-6 grid max-w-md gap-2 text-left sm:grid-cols-2">
+        <ul className="mx-auto mt-6 grid max-w-md grid-cols-2 gap-2 text-left sm:grid-cols-3">
           {MODULE_LIST.map((m) => (
-            <li key={m.id} className="flex items-center gap-2 rounded-md border border-line px-3 py-2 text-sm">
-              <CheckCircle2 size={15} className="text-brand" aria-hidden />
-              <a href={href.module(m.id)} className="font-mono font-medium hover:underline">
+            <li key={m.id} className="flex items-center gap-1.5 rounded-lg border border-line bg-surface/50 px-3 py-2 text-xs font-semibold">
+              <CheckCircle2 size={14} className="shrink-0 text-brand" aria-hidden />
+              <a href={href.module(m.id)} className="font-mono text-brand-dark hover:underline">
                 {m.name}
               </a>
             </li>
@@ -49,7 +47,7 @@ export default function Completion() {
         </ul>
 
         {error && (
-          <p className="mx-auto mt-5 max-w-md rounded-md bg-danger-light px-3 py-2 text-sm text-danger" role="alert">
+          <p className="mx-auto mt-5 max-w-md rounded-lg bg-danger-light px-3 py-2 text-sm text-danger" role="alert">
             {error}
           </p>
         )}

@@ -26,9 +26,14 @@ const nav = (hash: string) => {
 
 const cell = (c: number, r: number) => document.querySelector(`td[data-c="${c}"][data-r="${r}"]`) as HTMLElement
 
-const clickCell = (el: HTMLElement) => {
+const tapCell = (el: HTMLElement) => {
   fireEvent.pointerDown(el, { pointerId: 1 })
   fireEvent.pointerUp(el.closest('.sheet-wrap') as HTMLElement, { pointerId: 1 })
+}
+
+const tapColumn = (c: number) => {
+  const th = document.querySelector(`th[data-colhead="${c}"]`) as HTMLElement
+  fireEvent.pointerDown(th, { pointerId: 1 })
 }
 
 const dragCells = (from: HTMLElement, to: HTMLElement) => {
@@ -40,7 +45,7 @@ const dragCells = (from: HTMLElement, to: HTMLElement) => {
 }
 
 async function typeAndVerify(user: ReturnType<typeof userEvent.setup>, formula: string, clickTarget?: boolean) {
-  if (clickTarget) clickCell(cell(2, 1))
+  if (clickTarget) tapCell(cell(2, 1))
   const input = screen.getByLabelText('Barra de fórmulas') as HTMLInputElement
   await user.clear(input)
   await user.click(input)
@@ -56,19 +61,15 @@ async function completeModuleFree(
   practiceFormula: string,
   practiceExpectedText: RegExp,
 ) {
-  nav(`#/modulo/${id}/explicacao`)
-  await screen.findByText('Para que serve')
+  nav(`#/modulo/${id}/demonstracao`)
+  await screen.findByLabelText('Barra de fórmulas')
   expect((screen.getByRole('button', { name: /Concluir atividade/ }) as HTMLButtonElement).disabled).toBe(true)
 
-  nav(`#/modulo/${id}/sintaxe`)
-  await screen.findByText('Estrutura da fórmula')
-
-  nav(`#/modulo/${id}/demonstracao`)
-  await user.click(screen.getByRole('tab', { name: 'Digitar fórmula' }))
+  await user.click(screen.getByRole('tab', { name: 'Digitar' }))
   await typeAndVerify(user, demoFormula)
   await screen.findByText('Fórmula correta')
   expect(screen.getAllByText(demoExpectedText).length).toBeGreaterThan(0)
-  // Ainda não habilita concluir sem a prática orientada
+  // Ainda não habilita concluir sem o Desafio (prática orientada)
   expect((screen.getByRole('button', { name: /Concluir atividade/ }) as HTMLButtonElement).disabled).toBe(true)
 
   nav(`#/modulo/${id}/pratica`)
@@ -76,13 +77,13 @@ async function completeModuleFree(
   await screen.findByText('Fórmula correta')
   expect(screen.getAllByText(practiceExpectedText).length).toBeGreaterThan(0)
 
-  const concluir = screen.getByRole('button', { name: /Concluir atividade/ }) as HTMLButtonElement
-  expect(concluir.disabled).toBe(false)
-  await user.click(concluir)
+  const concluirBtns = screen.getAllByRole('button', { name: /Concluir atividade/ }) as HTMLButtonElement[]
+  expect(concluirBtns.some((b) => !b.disabled)).toBe(true)
+  await user.click(concluirBtns[0])
 }
 
 describe('fluxo completo da aplicação', () => {
-  it('identificação, 6 módulos, bloqueio/emissão do comprovante, acompanhamento e persistência', async () => {
+  it('identificação, 6 módulos, toque/celular, conclusão, comprovante e persistência', async () => {
     localStorage.clear()
     nav('#/')
     const user = userEvent.setup()
@@ -93,7 +94,7 @@ describe('fluxo completo da aplicação', () => {
       </StudentProvider>,
     )
 
-    // 1. Identificação do estudante
+    // 1. Identificação
     await screen.findByText('Identificação')
     await user.click(screen.getByRole('button', { name: /Iniciar laboratório/ }))
     expect(screen.getByRole('alert').textContent).toMatch(/nome completo/i)
@@ -108,35 +109,36 @@ describe('fluxo completo da aplicação', () => {
     expect(screen.getAllByText(/Acessar atividade/).length).toBe(6)
     expect(screen.getByRole('button', { name: /Comprovante bloqueado/ })).toBeTruthy()
 
-    // Tentar acessar comprovante diretamente antes de concluir redireciona ao painel
+    // Comprovante bloqueado redireciona ao painel
     nav('#/comprovante')
     await screen.findByText('Funções do laboratório')
 
-    // 2. Módulo 1 – SE (modo por etapas + erros + copiar linhas + prática + clique inserindo referência)
-    nav('#/modulo/se/explicacao')
-    await screen.findByText('Para que serve')
-    expect((screen.getByRole('button', { name: /Concluir atividade/ }) as HTMLButtonElement).disabled).toBe(true)
-    nav('#/modulo/se/sintaxe')
-    await screen.findByText('Estrutura da fórmula')
+    // 2. Módulo 1 – SE: abre direto no estúdio interativo + Guia rápido expansível + passos + cópia
     nav('#/modulo/se/demonstracao')
-    await screen.findByText('Classificar o oxigênio dissolvido')
+    await screen.findByLabelText('Barra de fórmulas')
+    expect((screen.getByRole('button', { name: /Concluir atividade/ }) as HTMLButtonElement).disabled).toBe(true)
 
-    const useBtn = () => screen.getByRole('button', { name: /Usar a seleção|Selecione células/ })
-    clickCell(cell(0, 1))
+    // Abre guia rápido para verificar exemplos da Engenharia de Pesca
+    await user.click(screen.getByRole('button', { name: /Guia rápido/ }))
+    expect(screen.getByText(/Uso na Engenharia de Pesca/i)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: /Guia rápido/ }))
+
+    const useBtn = () => screen.getByRole('button', { name: /^Usar |Selecione na planilha/ })
+    tapCell(cell(0, 1))
     await user.click(useBtn())
     expect(screen.getByRole('alert').textContent).toMatch(/Escolha uma única célula/)
 
-    clickCell(cell(2, 1))
+    tapCell(cell(2, 1))
     await user.click(useBtn())
     await user.click(screen.getByRole('button', { name: /Inserir =SE\(/ }))
 
-    clickCell(cell(1, 2))
+    tapCell(cell(1, 2))
     await user.click(useBtn())
     expect(screen.getByRole('alert').textContent).toMatch(/B2/)
-    clickCell(cell(1, 1))
+    tapCell(cell(1, 1))
     await user.click(useBtn())
 
-    const stepInput = () => screen.getByPlaceholderText(/<4|ATENÇÃO|REGULAR/) as HTMLInputElement
+    const stepInput = () => document.getElementById('step-input') as HTMLInputElement
     await user.type(stepInput(), '>4')
     await user.click(screen.getByRole('button', { name: /^Inserir$/ }))
     expect(screen.getByRole('alert').textContent).toMatch(/não reproduz/)
@@ -155,25 +157,22 @@ describe('fluxo completo da aplicação', () => {
     await user.click(screen.getByRole('button', { name: /^Inserir$/ }))
     expect((screen.getByLabelText('Barra de fórmulas') as HTMLInputElement).value).toBe('=SE(B2<4;"ATENÇÃO";"REGULAR"')
 
-    await user.click(screen.getByRole('button', { name: /Fechar a fórmula/ }))
+    await user.click(screen.getByRole('button', { name: /Fechar \) e calcular/ }))
     await screen.findByText('Fórmula correta')
     expect((screen.getByLabelText('Barra de fórmulas') as HTMLInputElement).value).toBe('=SE(B2<4;"ATENÇÃO";"REGULAR")')
     expect(cell(2, 1).textContent).toBe('REGULAR')
-    await user.click(screen.getByRole('button', { name: /Copiar a fórmula/ }))
+    await user.click(screen.getByRole('button', { name: /Copiar para as demais linhas/ }))
     expect(cell(2, 2).textContent).toBe('ATENÇÃO')
     expect(cell(2, 3).textContent).toBe('REGULAR')
     expect(cell(2, 4).textContent).toBe('ATENÇÃO')
 
-    // Prática do SE: inserção por clique na célula, erros e acerto
-    nav('#/modulo/se/pratica')
-    await screen.findByText('Classificar o pH da água')
-    expect(screen.getAllByText(/coluna Situação/).length).toBeGreaterThan(1)
-    clickCell(cell(2, 1))
-    const bar = screen.getByLabelText('Barra de fórmulas') as HTMLInputElement
-    await user.click(bar)
-    await user.paste('=SE(')
-    clickCell(cell(1, 1))
-    expect(bar.value).toBe('=SE(B2')
+    // Prática do SE: usa atalho de teclado de fórmula + toque na célula + erros + acerto
+    await user.click(screen.getByRole('button', { name: /Ir para o Desafio/ }))
+    await screen.findByText(/coluna Situação/)
+    tapCell(cell(2, 1))
+    await user.click(screen.getByRole('button', { name: '=SE(' }))
+    tapCell(cell(1, 1))
+    expect((screen.getByLabelText('Barra de fórmulas') as HTMLInputElement).value).toBe('=SE(B2')
 
     await typeAndVerify(user, '=SE(B2>=6.5;"OK";"CORRIGIR")', false)
     expect(screen.getByText(/separador decimal é a vírgula/i)).toBeTruthy()
@@ -182,44 +181,38 @@ describe('fluxo completo da aplicação', () => {
     await typeAndVerify(user, '=SE(B2>=6,5;"OK";"CORRIGIR")', false)
     await screen.findByText('Fórmula correta')
 
-    const concluirSe = screen.getByRole('button', { name: /Concluir atividade/ }) as HTMLButtonElement
-    expect(concluirSe.disabled).toBe(false)
-    await user.click(concluirSe)
-    expect(screen.getByRole('link', { name: /Próxima função: SOMASE/ })).toBeTruthy()
+    // Concluir atividade do SE avança automaticamente para SOMASE
+    await user.click(screen.getAllByRole('button', { name: /Concluir atividade/ })[0])
+    await screen.findByText('=SOMASE')
 
-    // 3. Módulo 2 – SOMASE (demonstração guiada com arrasto + prática)
-    nav('#/modulo/somase/explicacao')
-    await screen.findByText('Para que serve')
-    nav('#/modulo/somase/sintaxe')
-    await screen.findByText('Estrutura da fórmula')
-    nav('#/modulo/somase/demonstracao')
-    await screen.findByText('Total de ração do Viveiro A')
-
-    // Arrasto incompleto A2:A5 (rows 1..4) -> erro
+    // 3. Módulo 2 – SOMASE: testa seleção por arraste (erro), 2 toques (celular!) e toque na letra da coluna
     dragCells(cell(0, 1), cell(0, 4))
     await user.click(useBtn())
     expect(screen.getByRole('alert').textContent).toMatch(/deixou linhas de fora/)
 
-    // Arrasto correto A2:A6 (rows 1..5)
-    dragCells(cell(0, 1), cell(0, 5))
+    // 2 toques no celular/tablet: toca A2, depois A6 -> seleciona A2:A6
+    tapCell(cell(0, 1))
+    tapCell(cell(0, 5))
+    expect(useBtn().textContent).toContain('A2:A6')
     await user.click(useBtn())
-    await user.type(screen.getByLabelText('critério'), 'A')
+
+    await user.type(document.getElementById('step-input') as HTMLInputElement, 'A')
     await user.click(screen.getByRole('button', { name: /^Inserir$/ }))
-    dragCells(cell(1, 1), cell(1, 5))
+
+    // 1 toque na letra B seleciona B2:B6
+    tapColumn(1)
+    expect(useBtn().textContent).toContain('B2:B6')
     await user.click(useBtn())
-    await user.click(screen.getByRole('button', { name: /Fechar a fórmula/ }))
+
+    await user.click(screen.getByRole('button', { name: /Fechar \) e calcular/ }))
     await screen.findByText('Fórmula correta')
     expect(screen.getAllByText('33 kg').length).toBeGreaterThan(0)
-    // Verifica destaque visual das linhas consideradas (linhas 2 e 4 -> r=1 e r=3)
-    expect(cell(0, 1).className).toMatch(/bg-brand-light/)
-    expect(cell(0, 3).className).toMatch(/bg-brand-light/)
-    expect(cell(0, 2).className).toMatch(/text-muted/)
 
-    nav('#/modulo/somase/pratica')
+    await user.click(screen.getByRole('button', { name: /Ir para o Desafio/ }))
     await typeAndVerify(user, '=SOMASE(A2:A7;"B";C2:C7)')
     await screen.findByText('Fórmula correta')
     expect(screen.getAllByText('54 kg').length).toBeGreaterThan(0)
-    await user.click(screen.getByRole('button', { name: /Concluir atividade/ }))
+    await user.click(screen.getAllByRole('button', { name: /Concluir atividade/ })[0])
 
     // 4. Módulo 3 – SOMASES
     await completeModuleFree(
@@ -231,7 +224,7 @@ describe('fluxo completo da aplicação', () => {
       /68 kg/,
     )
 
-    // 5. Módulo 4 – CONT.SE (confirma tabela de operadores na sintaxe)
+    // 5. Módulo 4 – CONT.SE (confirma operadores no Guia rápido)
     nav('#/modulo/contse/sintaxe')
     await screen.findByText('Operadores de comparação')
     expect(screen.getByText('diferente de')).toBeTruthy()
@@ -254,7 +247,7 @@ describe('fluxo completo da aplicação', () => {
       /2 registros/,
     )
 
-    // 7. Módulo 6 – MÉDIASE -> ao concluir redireciona para #/conclusao
+    // 7. Módulo 6 – MÉDIASE -> redireciona para #/conclusao
     await completeModuleFree(
       user,
       'mediase',
@@ -264,7 +257,7 @@ describe('fluxo completo da aplicação', () => {
       /260 g/,
     )
 
-    // 8. Tela de conclusão e emissão automática do comprovante
+    // 8. Tela de conclusão e comprovante
     await screen.findByText('Laboratório concluído')
     const verComprovante = await screen.findByRole('link', { name: /Ver comprovante/ })
     expect(verComprovante.getAttribute('href')).toBe('#/comprovante')
@@ -276,21 +269,20 @@ describe('fluxo completo da aplicação', () => {
     expect(screen.getByText(/2 horas de atividades práticas/)).toBeTruthy()
     expect(screen.getByText('Professor Anderson Andrade')).toBeTruthy()
     expect(screen.getByText(/Não possui validade de certificação profissional/)).toBeTruthy()
-    const codeEl = screen.getByText(/^LFC-\d{4}-[A-Z2-9]{6}$/)
-    const receiptCode = codeEl.textContent
+    const receiptCode = screen.getByText(/^LFC-\d{4}-[A-Z2-9]{6}$/).textContent!
 
     await user.click(screen.getByRole('button', { name: /Imprimir/ }))
     await user.click(screen.getByRole('button', { name: /Salvar em PDF/ }))
     expect(window.print).toHaveBeenCalledTimes(2)
 
-    // 9. Tela de acompanhamento
+    // 9. Acompanhamento
     nav('#/acompanhamento')
     await screen.findByText('Acompanhamento das atividades')
     expect(screen.getByText(/6 de 6 funções concluídas/)).toBeTruthy()
-    expect(screen.getByText('=SE(B2<4;"ATENÇÃO";"REGULAR")')).toBeTruthy()
-    expect(screen.getByText('=MÉDIASE(A2:A7;"B";B2:B7)')).toBeTruthy()
+    expect(screen.getAllByText('=SE(B2<4;"ATENÇÃO";"REGULAR")').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('=MÉDIASE(A2:A7;"B";B2:B7)').length).toBeGreaterThan(0)
 
-    // 10. Persistência após recarregar a página
+    // 10. Persistência após recarregar
     unmount()
     nav('#/comprovante')
     render(
@@ -299,9 +291,9 @@ describe('fluxo completo da aplicação', () => {
       </StudentProvider>,
     )
     await screen.findByText('COMPROVANTE DE CONCLUSÃO')
-    expect(screen.getByText(receiptCode!)).toBeTruthy()
+    expect(screen.getByText(receiptCode)).toBeTruthy()
 
-    // 11. Trocar de estudante e retornar recuperando progresso local
+    // 11. Trocar de estudante e recuperar progresso
     await user.click(screen.getByRole('button', { name: /Maria da Silva Santos/ }))
     await user.click(screen.getByRole('button', { name: /Sair e trocar de estudante/ }))
     await screen.findByText('Identificação')

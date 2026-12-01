@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { MODULE_ORDER, type ModuleId } from './content/modules'
 
-export type Tab = 'explicacao' | 'sintaxe' | 'demonstracao' | 'pratica'
-export const TABS: Tab[] = ['explicacao', 'sintaxe', 'demonstracao', 'pratica']
+export type Stage = 'demonstracao' | 'pratica'
+export const STAGES: Stage[] = ['demonstracao', 'pratica']
 
 export type Route =
   | { name: 'home' }
-  | { name: 'module'; id: ModuleId; tab: Tab }
+  | { name: 'module'; id: ModuleId; stage: Stage; openGuide?: boolean }
   | { name: 'progress' }
   | { name: 'done' }
   | { name: 'receipt' }
@@ -14,8 +14,12 @@ export type Route =
 export function parseHash(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean)
   if (parts[0] === 'modulo' && MODULE_ORDER.includes(parts[1] as ModuleId)) {
-    const tab = TABS.includes(parts[2] as Tab) ? (parts[2] as Tab) : 'explicacao'
-    return { name: 'module', id: parts[1] as ModuleId, tab }
+    const sub = parts[2]
+    if (sub === 'pratica') return { name: 'module', id: parts[1] as ModuleId, stage: 'pratica' }
+    if (sub === 'explicacao' || sub === 'sintaxe') {
+      return { name: 'module', id: parts[1] as ModuleId, stage: 'demonstracao', openGuide: true }
+    }
+    return { name: 'module', id: parts[1] as ModuleId, stage: 'demonstracao' }
   }
   if (parts[0] === 'acompanhamento') return { name: 'progress' }
   if (parts[0] === 'conclusao') return { name: 'done' }
@@ -25,7 +29,7 @@ export function parseHash(hash: string): Route {
 
 export const href = {
   home: '#/',
-  module: (id: ModuleId, tab: Tab = 'explicacao') => `#/modulo/${id}/${tab}`,
+  module: (id: ModuleId, stage: Stage = 'demonstracao') => `#/modulo/${id}/${stage}`,
   progress: '#/acompanhamento',
   done: '#/conclusao',
   receipt: '#/comprovante',

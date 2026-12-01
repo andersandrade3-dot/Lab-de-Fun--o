@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ClipboardList, Cloud, CloudOff, Copy, LayoutGrid, LogOut, Table2, User } from 'lucide-react'
+import { Check, ClipboardList, Cloud, CloudOff, Copy, LogOut, Table2, User } from 'lucide-react'
 import { useStudent } from '../state/StudentContext'
 import { completedCount } from '../storage/types'
 import { MODULE_ORDER } from '../content/modules'
-import { href, go, type Route } from '../router'
+import { href, type Route } from '../router'
 
 export default function Header({ route }: { route: Route }) {
   const { record, mode, sync, syncMessage, logout } = useStudent()
@@ -19,10 +19,8 @@ export default function Header({ route }: { route: Route }) {
     return () => document.removeEventListener('mousedown', onDoc)
   }, [])
 
-  const nav = [
-    { label: 'Painel', icon: LayoutGrid, h: href.home, active: route.name === 'home' || route.name === 'module' },
-    { label: 'Acompanhamento', icon: ClipboardList, h: href.progress, active: route.name === 'progress' },
-  ]
+  const done = record ? completedCount(record) : 0
+  const total = MODULE_ORDER.length
 
   const syncLabel =
     sync === 'saving'
@@ -30,131 +28,131 @@ export default function Header({ route }: { route: Route }) {
       : sync === 'saved'
         ? mode === 'supabase'
           ? 'Salvo online'
-          : 'Salvo neste computador'
+          : 'Salvo neste dispositivo'
         : sync === 'local'
-          ? 'Salvo só neste computador'
+          ? 'Salvo só neste dispositivo'
           : 'Erro ao salvar'
 
   return (
-    <header className="no-print sticky top-0 z-30 border-b border-line bg-white">
-      <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-2.5">
-        <a href={href.home} className="flex items-center gap-2.5 rounded-md" aria-label="Laboratório de Funções – Calc: ir ao painel">
-          <span className="flex h-8 w-8 items-center justify-center rounded-md bg-brand text-white">
-            <Table2 size={18} aria-hidden />
+    <header className="no-print sticky top-0 z-30 border-b border-line bg-white/95 backdrop-blur">
+      <div className="mx-auto flex h-14 max-w-5xl items-center gap-2 px-3 sm:gap-3 sm:px-6">
+        <a
+          href={href.home}
+          className="flex items-center gap-2 rounded-lg"
+          aria-label="Laboratório de Funções – Calc: ir ao painel"
+        >
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand text-white">
+            <Table2 size={17} aria-hidden />
           </span>
-          <span className="leading-tight">
-            <span className="block text-sm font-semibold">Laboratório de Funções</span>
-            <span className="block text-xs text-muted">Calc · Engenharia de Pesca</span>
+          <span className="leading-none">
+            <span className="block text-sm font-bold tracking-tight text-ink">Laboratório Calc</span>
+            <span className="mt-0.5 hidden text-[11px] font-medium text-muted sm:block">Engenharia de Pesca</span>
           </span>
         </a>
 
         {record && (
-          <nav className="ml-4 hidden items-center gap-1 md:flex" aria-label="Navegação principal">
-            {nav.map((n) => (
-              <a
-                key={n.label}
-                href={n.h}
-                aria-current={n.active ? 'page' : undefined}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${
-                  n.active ? 'bg-brand-light text-brand-dark' : 'text-muted hover:bg-surface hover:text-ink'
-                }`}
+          <nav className="ml-auto flex items-center gap-1.5 sm:gap-2" aria-label="Navegação principal">
+            <a
+              href={href.progress}
+              aria-current={route.name === 'progress' ? 'page' : undefined}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors sm:text-sm ${
+                route.name === 'progress'
+                  ? 'border-brand/30 bg-brand-light text-brand-dark'
+                  : 'border-line bg-surface/60 text-ink hover:bg-surface'
+              }`}
+              title="Acompanhamento das atividades"
+            >
+              <ClipboardList size={15} className="text-brand" aria-hidden />
+              <span className="font-mono">
+                {done}/{total}
+              </span>
+              <span className="hidden md:inline">Acompanhamento</span>
+            </a>
+
+            <div className="relative" ref={ref}>
+              <button
+                type="button"
+                onClick={() => setOpen((o) => !o)}
+                className="flex h-9 items-center gap-2 rounded-lg border border-line bg-white px-2.5 text-left hover:bg-surface"
+                aria-haspopup="menu"
+                aria-expanded={open}
               >
-                <n.icon size={15} aria-hidden /> {n.label}
-              </a>
-            ))}
+                <User size={15} className="shrink-0 text-muted" aria-hidden />
+                <span className="hidden leading-tight sm:block">
+                  <span className="block max-w-[160px] truncate text-xs font-semibold text-ink">{record.name}</span>
+                  <span className="block text-[11px] text-muted">Turma {record.className}</span>
+                </span>
+                <span className="max-w-[84px] truncate text-xs font-semibold text-ink sm:hidden">
+                  {record.name.split(' ')[0]}
+                </span>
+                {sync === 'saving' ? (
+                  <Cloud size={14} className="text-muted" aria-label={syncLabel} />
+                ) : sync === 'saved' ? (
+                  <Check size={14} className="text-brand" aria-label={syncLabel} />
+                ) : (
+                  <CloudOff size={14} className="text-warn" aria-label={syncLabel} />
+                )}
+              </button>
+
+              {open && (
+                <div
+                  role="menu"
+                  className="pop absolute right-0 mt-2 w-72 rounded-xl border border-line bg-white p-3.5 shadow-lg"
+                >
+                  <div className="text-sm font-bold text-ink">{record.name}</div>
+                  <div className="text-xs text-muted">Turma {record.className}</div>
+                  <div className="mt-2 text-xs font-medium text-brand-dark">
+                    {done} de {total} funções concluídas
+                  </div>
+                  <div
+                    className={`mt-2 rounded-lg px-2.5 py-1.5 text-xs ${
+                      sync === 'error' || sync === 'local' ? 'bg-warn-light text-warn' : 'bg-surface text-muted'
+                    }`}
+                  >
+                    {syncLabel}
+                    {syncMessage ? `: ${syncMessage}` : ''}
+                  </div>
+                  {mode === 'supabase' && (
+                    <div className="mt-3">
+                      <div className="text-xs font-semibold text-ink">Código de continuidade</div>
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <code className="flex-1 rounded-lg border border-line bg-surface px-2 py-1.5 text-center font-mono text-xs font-semibold tracking-wider">
+                          {record.code.slice(0, 5)}-{record.code.slice(5)}
+                        </code>
+                        <button
+                          type="button"
+                          className="btn h-8 px-2.5"
+                          aria-label="Copiar código"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(record.code)
+                            setCopied(true)
+                            setTimeout(() => setCopied(false), 1500)
+                          }}
+                        >
+                          {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+                        </button>
+                      </div>
+                      <p className="mt-1 text-[11px] text-muted">
+                        Use este código com seu nome e turma para continuar em outro dispositivo.
+                      </p>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="btn mt-3 w-full text-xs"
+                    onClick={() => {
+                      setOpen(false)
+                      logout()
+                    }}
+                  >
+                    <LogOut size={14} aria-hidden /> Sair e trocar de estudante
+                  </button>
+                </div>
+              )}
+            </div>
           </nav>
         )}
-
-        {record && (
-          <div className="relative ml-auto" ref={ref}>
-            <button
-              type="button"
-              onClick={() => setOpen((o) => !o)}
-              className="flex items-center gap-2 rounded-md border border-line px-2.5 py-1.5 text-left hover:bg-surface"
-              aria-haspopup="menu"
-              aria-expanded={open}
-            >
-              <User size={16} className="text-muted" aria-hidden />
-              <span className="hidden leading-tight sm:block">
-                <span className="block max-w-[200px] truncate text-sm font-medium">{record.name}</span>
-                <span className="block text-xs text-muted">Turma {record.className}</span>
-              </span>
-              <span className="sm:hidden text-sm font-medium">{record.name.split(' ')[0]}</span>
-              {sync === 'saving' ? (
-                <Cloud size={15} className="text-muted" aria-label={syncLabel} />
-              ) : sync === 'saved' ? (
-                <Check size={15} className="text-brand" aria-label={syncLabel} />
-              ) : (
-                <CloudOff size={15} className="text-warn" aria-label={syncLabel} />
-              )}
-            </button>
-            {open && (
-              <div role="menu" className="pop absolute right-0 mt-2 w-72 rounded-lg border border-line bg-white p-3 shadow-lg">
-                <div className="text-sm font-semibold">{record.name}</div>
-                <div className="text-xs text-muted">Turma {record.className}</div>
-                <div className="mt-2 text-xs text-muted">
-                  {completedCount(record)} de {MODULE_ORDER.length} funções concluídas
-                </div>
-                <div className={`mt-2 rounded-md px-2 py-1.5 text-xs ${sync === 'error' || sync === 'local' ? 'bg-warn-light' : 'bg-surface'}`}>
-                  {syncLabel}
-                  {syncMessage ? `: ${syncMessage}` : ''}
-                </div>
-                {mode === 'supabase' && (
-                  <div className="mt-3">
-                    <div className="text-xs font-medium">Código de continuidade</div>
-                    <div className="mt-1 flex items-center gap-2">
-                      <code className="flex-1 rounded-md border border-line bg-surface px-2 py-1.5 text-center font-mono text-sm tracking-wider">
-                        {record.code.slice(0, 5)}-{record.code.slice(5)}
-                      </code>
-                      <button
-                        type="button"
-                        className="btn px-2.5"
-                        aria-label="Copiar código"
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(record.code)
-                          setCopied(true)
-                          setTimeout(() => setCopied(false), 1500)
-                        }}
-                      >
-                        {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
-                      </button>
-                    </div>
-                    <p className="mt-1.5 text-xs text-muted">
-                      Anote este código. Para continuar em outro computador, informe nome, turma e este código.
-                    </p>
-                  </div>
-                )}
-                <button
-                  type="button"
-                  className="btn mt-3 w-full"
-                  onClick={() => {
-                    setOpen(false)
-                    logout()
-                  }}
-                >
-                  <LogOut size={15} aria-hidden /> Sair e trocar de estudante
-                </button>
-              </div>
-            )}
-          </div>
-        )}
       </div>
-      {record && (
-        <nav className="flex gap-1 border-t border-line px-4 py-1.5 md:hidden" aria-label="Navegação principal">
-          {nav.map((n) => (
-            <button
-              key={n.label}
-              type="button"
-              onClick={() => go(n.h)}
-              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${
-                n.active ? 'bg-brand-light text-brand-dark' : 'text-muted'
-              }`}
-            >
-              <n.icon size={15} aria-hidden /> {n.label}
-            </button>
-          ))}
-        </nav>
-      )}
     </header>
   )
 }

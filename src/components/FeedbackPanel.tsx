@@ -1,67 +1,93 @@
-import { AlertTriangle, CheckCircle2, Info, XCircle } from 'lucide-react'
-import type { Feedback, Msg } from '../engine/validate'
-
-const ICON = {
-  ok: <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-brand" aria-hidden />,
-  error: <XCircle size={16} className="mt-0.5 shrink-0 text-danger" aria-hidden />,
-  warn: <AlertTriangle size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden />,
-  info: <Info size={16} className="mt-0.5 shrink-0 text-muted" aria-hidden />,
-}
-
-function MsgRow({ m }: { m: Msg }) {
-  return (
-    <li className="flex gap-2 text-sm leading-relaxed">
-      {ICON[m.type]}
-      <span>{m.text}</span>
-    </li>
-  )
-}
+import { AlertTriangle, ArrowRight, CheckCircle2, CopyCheck, XCircle } from 'lucide-react'
+import type { Feedback } from '../engine/validate'
 
 interface Props {
   fb: Feedback | null
+  resultText: string
   resultNote: string
+  formula: string
   onFill?: () => void
   filled?: boolean
+  nextAction?: { label: string; onClick: () => void }
 }
 
-export default function FeedbackPanel({ fb, resultNote, onFill, filled }: Props) {
-  if (!fb) {
-    return (
-      <section className="card p-4" aria-live="polite">
-        <h3 className="text-sm font-semibold">Feedback da execução</h3>
-        <p className="mt-1 text-sm text-muted">
-          Ao verificar a fórmula, você verá aqui se a sintaxe, os intervalos, os critérios e o resultado estão corretos.
-        </p>
-      </section>
-    )
-  }
-  const tone = fb.ok ? 'border-brand bg-brand-light' : fb.status === 'syntax' || fb.status === 'function' ? 'border-[#f0c7c2] bg-danger-light' : 'border-[#f0d9a8] bg-warn-light'
+export default function FeedbackPanel({ fb, resultText, resultNote, formula, onFill, filled, nextAction }: Props) {
+  const ok = fb?.ok === true
+  const hasErr = fb && !fb.ok && fb.status !== 'empty'
+
   return (
-    <section className={`card fade-in border p-4 ${tone}`} aria-live="polite">
-      <div className="flex items-center gap-2">
-        {fb.ok ? <CheckCircle2 size={18} className="text-brand" aria-hidden /> : <XCircle size={18} className="text-danger" aria-hidden />}
-        <h3 className="text-sm font-semibold">{fb.title}</h3>
-      </div>
-      <ul className="mt-2 space-y-1.5">
-        {fb.messages.map((m, i) => (
-          <MsgRow key={i} m={m} />
-        ))}
-      </ul>
-      {fb.explanation.length > 0 && (
-        <div className="mt-3 rounded-md border border-line bg-white p-3">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">Por que esse resultado?</h4>
-          <ul className="mt-1.5 space-y-1 text-sm leading-relaxed">
-            {fb.explanation.map((l, i) => (
-              <li key={i}>{l}</li>
-            ))}
-          </ul>
-          {fb.ok && <p className="mt-2 text-sm text-muted">{resultNote}</p>}
+    <section
+      className={`border-t border-line px-3.5 py-3 sm:px-4 ${
+        ok ? 'bg-brand-light/55' : hasErr ? 'bg-warn-light/70' : 'bg-[#FAFBF9]'
+      }`}
+      aria-live="polite"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="rounded-lg border border-line bg-white px-3 py-1.5">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">Resultado</div>
+            <div className={`font-mono text-lg font-bold tabular-nums leading-tight sm:text-xl ${ok ? 'text-brand-dark' : 'text-ink'}`}>
+              {resultText || '—'}
+            </div>
+          </div>
+
+          <div className="min-w-0">
+            {!fb && (
+              <p className="text-xs text-muted sm:text-sm">
+                Siga o guia acima para montar a fórmula e visualizar o resultado na planilha.
+              </p>
+            )}
+            {ok && (
+              <div className="fade-in">
+                <div className="flex items-center gap-1.5 text-sm font-semibold text-brand-dark">
+                  <CheckCircle2 size={16} className="shrink-0 text-brand" aria-hidden />
+                  {fb.title}
+                </div>
+                {fb.explanation.length > 0 && (
+                  <p className="mt-0.5 text-xs text-ink/85 sm:text-sm">{fb.explanation.slice(0, 3).join(' ')}</p>
+                )}
+                <p className="mt-0.5 text-xs text-muted">{resultNote}</p>
+              </div>
+            )}
+            {hasErr && (
+              <div className="fade-in">
+                <div className="flex items-center gap-1.5 text-sm font-semibold text-danger">
+                  {fb.status === 'syntax' || fb.status === 'function' ? (
+                    <XCircle size={16} className="shrink-0" aria-hidden />
+                  ) : (
+                    <AlertTriangle size={16} className="shrink-0 text-warn" aria-hidden />
+                  )}
+                  <span className={fb.status === 'syntax' || fb.status === 'function' ? 'text-danger' : 'text-warn'}>
+                    {fb.title}
+                  </span>
+                </div>
+                <ul className="mt-0.5 space-y-0.5 text-xs text-ink sm:text-sm">
+                  {fb.messages.map((m, i) => (
+                    <li key={i}>{m.text}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
         </div>
-      )}
-      {fb.ok && onFill && (
-        <button type="button" className="btn mt-3" onClick={onFill} disabled={filled}>
-          {filled ? 'Fórmula copiada para as demais linhas' : 'Copiar a fórmula para as demais linhas'}
-        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {ok && onFill && (
+            <button type="button" className="btn btn-soft text-xs sm:text-sm" onClick={onFill} disabled={filled}>
+              <CopyCheck size={15} aria-hidden />
+              {filled ? 'Copiada para as demais linhas' : 'Copiar para as demais linhas'}
+            </button>
+          )}
+          {ok && nextAction && (
+            <button type="button" className="btn btn-primary text-xs sm:text-sm" onClick={nextAction.onClick}>
+              {nextAction.label} <ArrowRight size={15} aria-hidden />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {formula && !ok && !hasErr && (
+        <div className="mt-2 truncate font-mono text-xs text-muted">Fórmula atual: {formula}</div>
       )}
     </section>
   )

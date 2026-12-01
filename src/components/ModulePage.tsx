@@ -1,46 +1,49 @@
-import { useEffect } from 'react'
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronRight, Circle, FlaskConical, Lightbulb, ListChecks, Pencil, BookOpen, Code2, Fish } from 'lucide-react'
-import { MODULES, MODULE_ORDER, type ModuleDef, type ModuleId } from '../content/modules'
+import { useEffect, useState } from 'react'
+import { ArrowLeft, ArrowRight, BookOpen, Check, CheckCircle2, ChevronDown, ChevronUp, Fish, Info, Sparkles } from 'lucide-react'
+import { MODULES, MODULE_ORDER, type ModuleId } from '../content/modules'
 import { useStudent } from '../state/StudentContext'
 import { allComplete, canConclude, type TaskProgress } from '../storage/types'
-import { go, href, TABS, type Tab } from '../router'
+import { go, href, type Stage } from '../router'
 import { TINTS } from './Spreadsheet'
 import Lab, { type VerifyEvent } from './Lab'
 
-const TAB_META: Record<Tab, { label: string; icon: typeof BookOpen }> = {
-  explicacao: { label: 'Explicação', icon: BookOpen },
-  sintaxe: { label: 'Sintaxe', icon: Code2 },
-  demonstracao: { label: 'Demonstração', icon: FlaskConical },
-  pratica: { label: 'Prática orientada', icon: Pencil },
-}
-
-export default function ModulePage({ id, tab }: { id: ModuleId; tab: Tab }) {
+export default function ModulePage({
+  id,
+  stage,
+  openGuide,
+}: {
+  id: ModuleId
+  stage: Stage
+  openGuide?: boolean
+}) {
   const { record, update } = useStudent()
   const mod = MODULES[id]
   const mp = record?.modules[id]
+  const [guideOpen, setGuideOpen] = useState(Boolean(openGuide))
+  const [activeArg, setActiveArg] = useState<number>(0)
 
+  // Explicação concisa e sintaxe interativa já ficam visíveis na entrada do módulo
   useEffect(() => {
     if (!mp) return
-    if (tab === 'explicacao' && !mp.viewedExplanation) {
-      update((r) => ({ ...r, modules: { ...r.modules, [id]: { ...r.modules[id], viewedExplanation: true } } }))
+    if (!mp.viewedExplanation || !mp.viewedSyntax) {
+      update((r) => ({
+        ...r,
+        modules: {
+          ...r.modules,
+          [id]: { ...r.modules[id], viewedExplanation: true, viewedSyntax: true },
+        },
+      }))
     }
-    if (tab === 'sintaxe' && !mp.viewedSyntax) {
-      update((r) => ({ ...r, modules: { ...r.modules, [id]: { ...r.modules[id], viewedSyntax: true } } }))
-    }
-  }, [tab, id, mp, update])
+  }, [id, mp, update])
+
+  useEffect(() => {
+    if (openGuide) setGuideOpen(true)
+  }, [openGuide])
 
   if (!record || !mp) return null
 
-  const done: Record<Tab, boolean> = {
-    explicacao: mp.viewedExplanation,
-    sintaxe: mp.viewedSyntax,
-    demonstracao: mp.demo.done,
-    pratica: mp.practice.done,
-  }
-  const tabIdx = TABS.indexOf(tab)
-  const prevTab = TABS[tabIdx - 1]
-  const nextTab = TABS[tabIdx + 1]
   const nextModId = MODULE_ORDER[MODULE_ORDER.indexOf(id) + 1]
+  const ready = canConclude(mp)
 
   const handleVerified = (kind: 'demo' | 'practice') => (e: VerifyEvent) => {
     update((r) => {
@@ -58,267 +61,247 @@ export default function ModulePage({ id, tab }: { id: ModuleId; tab: Tab }) {
   const conclude = () => {
     update((r) => {
       const now = new Date().toISOString()
-      const next = { ...r, modules: { ...r.modules, [id]: { ...r.modules[id], completed: true, completedAt: r.modules[id].completedAt ?? now } } }
+      const next = {
+        ...r,
+        modules: {
+          ...r.modules,
+          [id]: { ...r.modules[id], completed: true, completedAt: r.modules[id].completedAt ?? now },
+        },
+      }
       return allComplete(next) ? { ...next, completedAt: next.completedAt ?? now } : next
     })
     const willBeAll = MODULE_ORDER.every((m) => m === id || record.modules[m].completed)
     if (willBeAll) go(href.done)
+    else if (nextModId) go(href.module(nextModId))
   }
 
-  const checklist = [
-    { ok: mp.viewedExplanation && mp.viewedSyntax, label: 'Ler a explicação e a sintaxe' },
-    { ok: mp.demo.done, label: 'Construir a fórmula da demonstração' },
-    { ok: mp.demo.done && !!mp.demo.result, label: 'Obter o resultado correto' },
-    { ok: mp.practice.done, label: 'Concluir a prática orientada' },
-  ]
-  const ready = canConclude(mp)
+  const curArg = mod.syntax.args[Math.min(activeArg, mod.syntax.args.length - 1)]
+
+  const nextAction =
+    stage === 'demonstracao'
+      ? { label: 'Ir para o Desafio', onClick: () => go(href.module(id, 'pratica')) }
+      : mp.completed
+        ? nextModId
+          ? { label: `Próxima: ${MODULES[nextModId].name}`, onClick: () => go(href.module(nextModId)) }
+          : { label: allComplete(record) ? 'Ver conclusão' : 'Voltar ao painel', onClick: () => go(allComplete(record) ? href.done : href.home) }
+        : ready
+          ? { label: 'Concluir atividade', onClick: conclude }
+          : { label: 'Fazer o Guiado antes', onClick: () => go(href.module(id, 'demonstracao')) }
 
   return (
-    <main className="mx-auto max-w-7xl px-4 py-6">
-      <nav className="flex items-center gap-1 text-sm text-muted" aria-label="Você está em">
-        <a href={href.home} className="hover:text-ink hover:underline">Painel</a>
-        <ChevronRight size={14} aria-hidden />
-        <span className="font-medium text-ink">Etapa {mod.step}: {mod.name}</span>
-        {mp.completed && (
-          <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-brand-light px-2 py-0.5 text-xs font-medium text-brand-dark">
-            <Check size={12} aria-hidden /> Concluída
-          </span>
-        )}
-      </nav>
-
-      <div className="mt-2 flex flex-wrap items-end justify-between gap-3">
-        <h1 className="font-mono text-2xl font-semibold text-brand-dark">{mod.name}</h1>
-        <p className="max-w-xl text-sm text-muted">{mod.description}</p>
-      </div>
-
-      <div className="mt-4 overflow-x-auto border-b border-line" role="tablist" aria-label="Áreas da atividade">
-        <div className="flex min-w-max">
-          {TABS.map((t, i) => {
-            const M = TAB_META[t]
-            const active = t === tab
-            return (
-              <a
-                key={t}
-                role="tab"
-                aria-selected={active}
-                href={href.module(id, t)}
-                className={`-mb-px flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium ${
-                  active ? 'border-brand text-brand-dark' : 'border-transparent text-muted hover:text-ink'
-                }`}
-              >
-                <span className="text-xs text-muted">{String.fromCharCode(65 + i)}</span>
-                <M.icon size={15} aria-hidden />
-                {M.label}
-                {done[t] ? <CheckCircle2 size={14} className="text-brand" aria-label="concluído" /> : <Circle size={14} className="text-line" aria-hidden />}
-              </a>
-            )
-          })}
-        </div>
-      </div>
-
-      <div className="fade-in mt-5" key={tab}>
-        {tab === 'explicacao' && <Explanation mod={mod} />}
-        {tab === 'sintaxe' && <Syntax mod={mod} />}
-        {tab === 'demonstracao' && <Lab key={id + '-demo'} mod={mod} kind="demo" progress={mp.demo} onVerified={handleVerified('demo')} />}
-        {tab === 'pratica' && <Lab key={id + '-practice'} mod={mod} kind="practice" progress={mp.practice} onVerified={handleVerified('practice')} />}
-      </div>
-
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-2">
-          <a href={href.home} className="btn">
-            <ArrowLeft size={15} aria-hidden /> Voltar ao painel
+    <main className="mx-auto max-w-5xl px-3 py-4 sm:px-6 sm:py-6">
+      {/* Barra superior compacta do módulo */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <a href={href.home} className="btn h-9 px-2.5 text-xs sm:text-sm">
+            <ArrowLeft size={15} aria-hidden />
+            <span className="hidden sm:inline">Painel</span>
           </a>
-          {prevTab && (
-            <a href={href.module(id, prevTab)} className="btn">
-              {TAB_META[prevTab].label}
+          <span className="font-mono text-xs font-semibold text-muted">
+            {String(mod.step).padStart(2, '0')}/06
+          </span>
+          <h1 className="font-mono text-xl font-bold tracking-tight text-brand-dark sm:text-2xl">
+            ={mod.name}
+          </h1>
+          {mp.completed && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-brand-light px-2.5 py-0.5 text-xs font-semibold text-brand-dark">
+              <Check size={12} aria-hidden /> Concluída
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {/* Troca entre 1. Guiado e 2. Desafio */}
+          <div className="inline-flex rounded-lg border border-line bg-white p-0.5 text-xs sm:text-sm" role="tablist" aria-label="Etapas da prática">
+            <a
+              role="tab"
+              aria-selected={stage === 'demonstracao'}
+              href={href.module(id, 'demonstracao')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold transition-colors ${
+                stage === 'demonstracao' ? 'bg-brand text-white' : 'text-muted hover:text-ink'
+              }`}
+            >
+              {mp.demo.done ? <CheckCircle2 size={14} aria-hidden /> : <span className="font-mono text-xs">1</span>}
+              Guiado
             </a>
-          )}
+            <a
+              role="tab"
+              aria-selected={stage === 'pratica'}
+              href={href.module(id, 'pratica')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold transition-colors ${
+                stage === 'pratica' ? 'bg-brand text-white' : 'text-muted hover:text-ink'
+              }`}
+            >
+              {mp.practice.done ? <CheckCircle2 size={14} aria-hidden /> : <span className="font-mono text-xs">2</span>}
+              Desafio
+            </a>
+          </div>
+
+          <button
+            type="button"
+            className={`btn h-9 px-2.5 text-xs sm:text-sm ${guideOpen ? 'btn-soft' : ''}`}
+            aria-expanded={guideOpen}
+            onClick={() => setGuideOpen((o) => !o)}
+          >
+            <BookOpen size={15} aria-hidden />
+            <span className="hidden sm:inline">Guia rápido</span>
+            {guideOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+          </button>
         </div>
-        {nextTab && (
-          <a href={href.module(id, nextTab)} className="btn btn-primary">
-            {TAB_META[nextTab].label} <ArrowRight size={15} aria-hidden />
-          </a>
-        )}
       </div>
 
-      <section className="card mt-6 p-4" aria-label="Conclusão da atividade">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h2 className="flex items-center gap-2 text-sm font-semibold">
-              <ListChecks size={16} aria-hidden /> Para concluir esta atividade
-            </h2>
-            <ul className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2">
-              {checklist.map((c) => (
-                <li key={c.label} className={`flex items-center gap-2 text-sm ${c.ok ? '' : 'text-muted'}`}>
-                  {c.ok ? <CheckCircle2 size={15} className="text-brand" aria-hidden /> : <Circle size={15} aria-hidden />}
-                  {c.label}
-                </li>
-              ))}
-            </ul>
-          </div>
-          <div className="flex flex-col items-stretch gap-2 sm:items-end">
-            {mp.completed ? (
-              <>
-                <span className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-dark">
-                  <CheckCircle2 size={16} aria-hidden /> Atividade concluída
-                </span>
-                {nextModId ? (
-                  <a href={href.module(nextModId)} className="btn btn-primary">
-                    Próxima função: {MODULES[nextModId].name} <ArrowRight size={15} aria-hidden />
-                  </a>
-                ) : (
-                  <a href={allComplete(record) ? href.done : href.home} className="btn btn-primary">
-                    {allComplete(record) ? 'Ver conclusão' : 'Voltar ao painel'} <ArrowRight size={15} aria-hidden />
-                  </a>
-                )}
-              </>
-            ) : (
-              <button type="button" className="btn btn-primary" disabled={!ready} onClick={conclude}>
-                <Check size={15} aria-hidden /> Concluir atividade
-              </button>
-            )}
-          </div>
-        </div>
-      </section>
-    </main>
-  )
-}
+      {/* Resumo compacto + Sintaxe interativa clicável */}
+      <section className="panel mt-3 px-3.5 py-3 sm:px-4" aria-label="Resumo e sintaxe">
+        <p className="text-sm text-ink">{mod.explain.purpose}</p>
 
-function Explanation({ mod }: { mod: ModuleDef }) {
-  const e = mod.explain
-  return (
-    <div className="grid gap-4 lg:grid-cols-3">
-      <section className="card p-5 lg:col-span-3">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">Para que serve</h2>
-        <p className="mt-1.5 text-lg leading-relaxed">{e.purpose}</p>
-        <p className="mt-3 flex gap-2 rounded-md bg-brand-light px-3 py-2 text-sm text-brand-dark">
-          <Lightbulb size={16} className="mt-0.5 shrink-0" aria-hidden />
-          <span>
-            <strong>Objetivo de aprendizagem:</strong> {mod.objective}
-          </span>
-        </p>
-      </section>
-      <section className="card p-5">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">Quando utilizar</h2>
-        <ul className="mt-2 space-y-2 text-sm leading-relaxed">
-          {e.when.map((w) => (
-            <li key={w} className="flex gap-2">
-              <Check size={15} className="mt-0.5 shrink-0 text-brand" aria-hidden /> {w}
-            </li>
-          ))}
-        </ul>
-      </section>
-      <section className="card p-5">
-        <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
-          <Fish size={14} aria-hidden /> Na Engenharia de Pesca
-        </h2>
-        <ul className="mt-2 space-y-2 text-sm leading-relaxed">
-          {e.fishery.map((w) => (
-            <li key={w} className="flex gap-2">
-              <Check size={15} className="mt-0.5 shrink-0 text-brand" aria-hidden /> {w}
-            </li>
-          ))}
-        </ul>
-      </section>
-      <section className="card p-5">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">Como interpretar o resultado</h2>
-        <p className="mt-2 text-sm leading-relaxed">{e.interpret}</p>
-      </section>
-    </div>
-  )
-}
-
-function Syntax({ mod }: { mod: ModuleDef }) {
-  const s = mod.syntax
-  const fnName = mod.name
-  return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-      <div className="space-y-4">
-        <section className="card p-5">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">Estrutura da fórmula</h2>
-          <p className="mt-3 overflow-x-auto rounded-md bg-ink px-4 py-4 font-mono text-sm leading-loose text-white">
-            <span className="text-white/70">={fnName}(</span>
-            {s.args.map((a, i) => (
-              <span key={a.name}>
-                <span className="rounded px-1.5 py-0.5 font-medium" style={{ background: TINTS[i % TINTS.length] }}>
-                  {a.name}
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-semibold text-muted">Sintaxe:</span>
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-surface px-2.5 py-1.5 font-mono text-xs sm:text-sm">
+            <span className="font-semibold text-brand-dark">={mod.name}(</span>
+            {mod.syntax.args.map((a, i) => {
+              const selected = activeArg === i
+              const color = TINTS[i % TINTS.length]
+              return (
+                <span key={a.name} className="inline-flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => setActiveArg(i)}
+                    onMouseEnter={() => setActiveArg(i)}
+                    className="rounded-md px-1.5 py-0.5 font-medium transition-all"
+                    style={{
+                      backgroundColor: selected ? color : `${color}18`,
+                      color: selected ? '#fff' : color,
+                    }}
+                  >
+                    {a.name}
+                  </button>
+                  {i < mod.syntax.args.length - 1 && <span className="px-0.5 text-muted">;</span>}
                 </span>
-                {i < s.args.length - 1 && <span className="text-white/70">; </span>}
-              </span>
-            ))}
-            <span className="text-white/70">)</span>
-          </p>
-          <h3 className="mt-5 text-xs font-semibold uppercase tracking-wide text-muted">Exemplo preenchido</h3>
-          <p className="mt-2 overflow-x-auto rounded-md border border-line bg-surface px-4 py-3 font-mono text-sm leading-loose">
-            <span className="text-muted">={fnName}(</span>
-            {s.args.map((a, i) => (
-              <span key={a.name}>
-                <span className="rounded px-1.5 py-0.5 font-medium" style={{ background: `${TINTS[i % TINTS.length]}22`, color: TINTS[i % TINTS.length] }}>
-                  {a.example}
-                </span>
-                {i < s.args.length - 1 && <span className="text-muted">; </span>}
-              </span>
-            ))}
-            <span className="text-muted">)</span>
-          </p>
-          {s.callout && (
-            <div className="mt-4 rounded-md border border-[#f0d9a8] bg-warn-light px-4 py-3 text-sm">
-              <strong>{s.callout.title}.</strong> {s.callout.text}
-            </div>
+              )
+            })}
+            <span className="font-semibold text-brand-dark">)</span>
+          </div>
+          {mod.syntax.callout && (
+            <span className="inline-flex items-center gap-1 rounded-md bg-warn-light px-2 py-1 text-xs font-medium text-warn">
+              <Info size={13} aria-hidden /> {mod.syntax.callout.text}
+            </span>
           )}
-        </section>
+        </div>
 
-        <section className="card p-5">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">Argumentos</h2>
-          <dl className="mt-3 space-y-3">
-            {s.args.map((a, i) => (
-              <div key={a.name} className="flex gap-3">
-                <span className="mt-1 h-3 w-3 shrink-0 rounded-sm" style={{ background: TINTS[i % TINTS.length] }} aria-hidden />
-                <div>
-                  <dt className="font-mono text-sm font-semibold">{a.name}</dt>
-                  <dd className="text-sm text-muted">{a.desc}</dd>
+        {/* Explicação de 1 linha do argumento tocado/selecionado */}
+        <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-muted">
+          <span
+            className="font-mono font-semibold"
+            style={{ color: TINTS[activeArg % TINTS.length] }}
+          >
+            {curArg.name}
+          </span>
+          <span className="text-ink">{curArg.desc}</span>
+          <span className="font-mono text-muted">ex.: {curArg.example}</span>
+        </div>
+
+        {/* Gaveta expansível: Engenharia de Pesca, quando usar e operadores (sem poluir a tela!) */}
+        {guideOpen && (
+          <div className="fade-in mt-3 grid gap-3 border-t border-line pt-3 text-xs sm:grid-cols-2 sm:text-sm">
+            <div>
+              <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-brand-dark">
+                <Fish size={14} aria-hidden /> Uso na Engenharia de Pesca
+              </h2>
+              <ul className="mt-1.5 space-y-1 text-ink/90">
+                {mod.explain.fishery.map((item) => (
+                  <li key={item} className="flex gap-1.5">
+                    <Check size={14} className="mt-0.5 shrink-0 text-brand" aria-hidden />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {mod.syntax.operators ? (
+              <div>
+                <h2 className="text-xs font-semibold uppercase tracking-wide text-brand-dark">Operadores de comparação</h2>
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                  {mod.syntax.operators.map((o) => (
+                    <div key={o.op} className="flex items-center justify-between rounded-md bg-surface px-2.5 py-1.5">
+                      <span className="font-mono font-bold text-brand-dark">{o.op}</span>
+                      <span className="text-xs text-muted">{o.meaning}</span>
+                    </div>
+                  ))}
                 </div>
               </div>
-            ))}
-          </dl>
-        </section>
-      </div>
+            ) : (
+              <div>
+                <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-brand-dark">
+                  <Sparkles size={14} aria-hidden /> Regras rápidas
+                </h2>
+                <ul className="mt-1.5 space-y-1 text-ink/90">
+                  {mod.syntax.notes.slice(0, 3).map((n) => (
+                    <li key={n} className="flex gap-1.5">
+                      <Check size={14} className="mt-0.5 shrink-0 text-brand" aria-hidden />
+                      <span>{n}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
-      <div className="space-y-4">
-        <section className="card p-5">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">Regras importantes</h2>
-          <ul className="mt-3 space-y-2 text-sm leading-relaxed">
-            {s.notes.map((n) => (
-              <li key={n} className="flex gap-2">
-                <Check size={15} className="mt-0.5 shrink-0 text-brand" aria-hidden /> {n}
-              </li>
-            ))}
-          </ul>
-        </section>
-        {s.operators && (
-          <section className="card p-5">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">Operadores de comparação</h2>
-            <table className="mt-3 w-full text-sm">
-              <thead>
-                <tr className="border-b border-line text-left text-xs text-muted">
-                  <th className="py-1.5 font-medium">Operador</th>
-                  <th className="py-1.5 font-medium">Significado</th>
-                  <th className="py-1.5 font-medium">Exemplo</th>
-                </tr>
-              </thead>
-              <tbody>
-                {s.operators.map((o) => (
-                  <tr key={o.op} className="border-b border-line last:border-0">
-                    <td className="py-1.5 font-mono font-semibold">{o.op}</td>
-                    <td className="py-1.5">{o.meaning}</td>
-                    <td className="py-1.5 font-mono text-xs">{o.example}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
+      {/* Estúdio interativo da planilha */}
+      <div className="fade-in mt-3" key={`${id}-${stage}`}>
+        {stage === 'demonstracao' ? (
+          <Lab
+            key={`${id}-demo`}
+            mod={mod}
+            kind="demo"
+            progress={mp.demo}
+            onVerified={handleVerified('demo')}
+            nextAction={nextAction}
+          />
+        ) : (
+          <Lab
+            key={`${id}-practice`}
+            mod={mod}
+            kind="practice"
+            progress={mp.practice}
+            onVerified={handleVerified('practice')}
+            nextAction={nextAction}
+          />
         )}
       </div>
-    </div>
+
+      {/* Rodapé enxuto de conclusão da etapa */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-white px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm">
+          <span className={`inline-flex items-center gap-1.5 font-medium ${mp.demo.done ? 'text-brand-dark' : 'text-muted'}`}>
+            <CheckCircle2 size={15} className={mp.demo.done ? 'text-brand' : 'text-line'} aria-hidden />
+            1. Guiado
+          </span>
+          <span className={`inline-flex items-center gap-1.5 font-medium ${mp.practice.done ? 'text-brand-dark' : 'text-muted'}`}>
+            <CheckCircle2 size={15} className={mp.practice.done ? 'text-brand' : 'text-line'} aria-hidden />
+            2. Desafio
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {mp.completed ? (
+            nextModId ? (
+              <a href={href.module(nextModId)} className="btn btn-primary text-xs sm:text-sm">
+                Próxima função: {MODULES[nextModId].name} <ArrowRight size={15} aria-hidden />
+              </a>
+            ) : (
+              <a href={allComplete(record) ? href.done : href.home} className="btn btn-primary text-xs sm:text-sm">
+                {allComplete(record) ? 'Ver conclusão' : 'Voltar ao painel'} <ArrowRight size={15} aria-hidden />
+              </a>
+            )
+          ) : (
+            <button type="button" className="btn btn-primary text-xs sm:text-sm" disabled={!ready} onClick={conclude}>
+              <Check size={15} aria-hidden /> Concluir atividade
+            </button>
+          )}
+        </div>
+      </div>
+    </main>
   )
 }

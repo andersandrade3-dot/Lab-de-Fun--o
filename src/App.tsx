@@ -27,7 +27,7 @@ export default function App() {
   } else if (!record) {
     body = <Identify />
   } else if (route.name === 'module') {
-    body = <ModulePage key={route.id} id={route.id} tab={route.tab} />
+    body = <ModulePage key={route.id} id={route.id} stage={route.stage} openGuide={route.openGuide} />
   } else if (route.name === 'progress') {
     body = <ProgressView />
   } else if (route.name === 'done' || route.name === 'receipt') {
@@ -42,7 +42,7 @@ export default function App() {
     <div className="flex min-h-screen flex-col">
       <Header route={route} />
       <div className="flex-1">{body}</div>
-      <footer className="no-print border-t border-line bg-white px-4 py-3 text-center text-xs text-muted">
+      <footer className="no-print border-t border-line bg-white px-4 py-2.5 text-center text-xs text-muted">
         Laboratório de Funções – Calc · Engenharia de Pesca · Professor Anderson Andrade
       </footer>
     </div>

@@ -1,37 +1,27 @@
-import { ArrowRight, Check, Circle, Minus } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Circle } from 'lucide-react'
 import { MODULE_LIST } from '../content/modules'
 import { useStudent } from '../state/StudentContext'
 import { allComplete, completedCount, type TaskProgress } from '../storage/types'
 import { href } from '../router'
 
 const fmtDate = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'
+  iso
+    ? new Date(iso).toLocaleString('pt-BR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '—'
 
-function Flag({ ok, label }: { ok: boolean; label: string }) {
-  return ok ? (
-    <span className="inline-flex items-center gap-1 text-brand-dark">
-      <Check size={15} aria-hidden /> {label}
-    </span>
-  ) : (
-    <span className="inline-flex items-center gap-1 text-muted">
-      <Circle size={14} aria-hidden /> Pendente
-    </span>
-  )
-}
-
-function Task({ t }: { t: TaskProgress }) {
-  if (!t.formula) {
-    return (
-      <span className="inline-flex items-center gap-1 text-muted">
-        <Minus size={14} aria-hidden /> Sem tentativas
-      </span>
-    )
-  }
+function TaskCell({ t }: { t: TaskProgress }) {
+  if (!t.formula) return <span className="text-xs text-muted">Pendente</span>
   return (
     <div className="space-y-0.5">
-      <code className="block font-mono text-xs [overflow-wrap:anywhere]">{t.formula}</code>
-      <div className="text-xs text-muted">
-        {t.done ? `Resultado: ${t.result ?? '—'}` : 'Ainda não está correta'} · {t.attempts} {t.attempts === 1 ? 'verificação' : 'verificações'}
+      <code className="block font-mono text-xs font-medium text-ink [overflow-wrap:anywhere]">{t.formula}</code>
+      <div className="text-[11px] text-muted">
+        {t.done ? `${t.result ?? 'Correta'}` : 'Em ajuste'} · {t.attempts} {t.attempts === 1 ? 'tentativa' : 'tentativas'}
       </div>
     </div>
   )
@@ -41,22 +31,37 @@ export default function ProgressView() {
   const { record } = useStudent()
   if (!record) return null
   const done = completedCount(record)
-  return (
-    <main className="mx-auto max-w-7xl px-4 py-8">
-      <h1 className="text-2xl font-semibold tracking-tight">Acompanhamento das atividades</h1>
-      <p className="mt-1 text-sm text-muted">
-        {done} de {MODULE_LIST.length} funções concluídas. Aqui ficam registradas as etapas realizadas e as fórmulas construídas.
-      </p>
 
-      <div className="card mt-5 overflow-x-auto">
-        <table className="w-full min-w-[820px] text-left text-sm">
+  return (
+    <main className="mx-auto max-w-5xl px-3 py-6 sm:px-6 sm:py-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Acompanhamento das atividades</h1>
+          <p className="mt-1 text-sm text-muted">
+            {done} de {MODULE_LIST.length} funções concluídas.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <a href={href.home} className="btn text-xs sm:text-sm">
+            <ArrowLeft size={15} aria-hidden /> Painel
+          </a>
+          {allComplete(record) && (
+            <a href={href.done} className="btn btn-primary text-xs sm:text-sm">
+              Ver comprovante <ArrowRight size={15} aria-hidden />
+            </a>
+          )}
+        </div>
+      </div>
+
+      {/* Desktop: tabela limpa */}
+      <div className="panel mt-5 hidden overflow-hidden md:block">
+        <table className="w-full text-left text-sm">
           <thead>
-            <tr className="border-b border-line bg-surface text-xs uppercase tracking-wide text-muted">
-              <th className="px-4 py-2.5 font-semibold">Função</th>
-              <th className="px-4 py-2.5 font-semibold">Explicação e sintaxe</th>
-              <th className="px-4 py-2.5 font-semibold">Demonstração</th>
-              <th className="px-4 py-2.5 font-semibold">Prática orientada</th>
-              <th className="px-4 py-2.5 font-semibold">Situação</th>
+            <tr className="border-b border-line bg-[#FAFBF9] text-xs font-semibold uppercase tracking-wide text-muted">
+              <th className="px-4 py-3">Função</th>
+              <th className="px-4 py-3">1. Guiado</th>
+              <th className="px-4 py-3">2. Desafio</th>
+              <th className="px-4 py-3">Situação</th>
             </tr>
           </thead>
           <tbody>
@@ -65,30 +70,28 @@ export default function ProgressView() {
               return (
                 <tr key={m.id} className="border-b border-line align-top last:border-0">
                   <td className="px-4 py-3">
-                    <a href={href.module(m.id)} className="font-mono font-semibold text-brand-dark hover:underline">
-                      {m.name}
+                    <a href={href.module(m.id)} className="font-mono font-bold text-brand-dark hover:underline">
+                      ={m.name}
                     </a>
-                    <div className="text-xs text-muted">Etapa {m.step}</div>
                   </td>
                   <td className="px-4 py-3">
-                    <Flag ok={mp.viewedExplanation && mp.viewedSyntax} label="Lidas" />
+                    <TaskCell t={mp.demo} />
                   </td>
                   <td className="px-4 py-3">
-                    <Task t={mp.demo} />
-                  </td>
-                  <td className="px-4 py-3">
-                    <Task t={mp.practice} />
+                    <TaskCell t={mp.practice} />
                   </td>
                   <td className="px-4 py-3">
                     {mp.completed ? (
                       <div>
-                        <span className="inline-flex items-center gap-1 font-medium text-brand-dark">
-                          <Check size={15} aria-hidden /> Concluída
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand-dark">
+                          <Check size={14} aria-hidden /> Concluída
                         </span>
-                        <div className="text-xs text-muted">{fmtDate(mp.completedAt)}</div>
+                        <div className="text-[11px] text-muted">{fmtDate(mp.completedAt)}</div>
                       </div>
                     ) : (
-                      <span className="text-muted">Em aberto</span>
+                      <span className="inline-flex items-center gap-1 text-xs text-muted">
+                        <Circle size={12} aria-hidden /> Em aberto
+                      </span>
                     )}
                   </td>
                 </tr>
@@ -98,16 +101,38 @@ export default function ProgressView() {
         </table>
       </div>
 
-      <div className="mt-5 flex flex-wrap gap-2">
-        <a href={href.home} className="btn">
-          Voltar ao painel
-        </a>
-        {allComplete(record) && (
-          <a href={href.done} className="btn btn-primary">
-            Ver comprovante <ArrowRight size={15} aria-hidden />
-          </a>
-        )}
-      </div>
+      {/* Celular/Tablet: cartões compactos sem rolagem lateral */}
+      <ul className="mt-4 space-y-2.5 md:hidden">
+        {MODULE_LIST.map((m) => {
+          const mp = record.modules[m.id]
+          return (
+            <li key={m.id} className="panel p-3.5">
+              <div className="flex items-center justify-between">
+                <a href={href.module(m.id)} className="font-mono text-base font-bold text-brand-dark">
+                  ={m.name}
+                </a>
+                {mp.completed ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-brand-light px-2 py-0.5 text-[11px] font-semibold text-brand-dark">
+                    <Check size={11} aria-hidden /> Concluída
+                  </span>
+                ) : (
+                  <span className="text-xs text-muted">Em aberto</span>
+                )}
+              </div>
+              <div className="mt-2.5 grid gap-2 border-t border-line pt-2.5 text-xs">
+                <div>
+                  <span className="font-semibold text-muted">Guiado: </span>
+                  <TaskCell t={mp.demo} />
+                </div>
+                <div>
+                  <span className="font-semibold text-muted">Desafio: </span>
+                  <TaskCell t={mp.practice} />
+                </div>
+              </div>
+            </li>
+          )
+        })}
+      </ul>
     </main>
   )
 }
