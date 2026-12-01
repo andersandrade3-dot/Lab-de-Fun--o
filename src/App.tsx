@@ -1,14 +1,13 @@
-import { useEffect } from 'react'
-import Header from './components/Header'
-import Identify from './components/Identify'
-import Dashboard from './components/Dashboard'
-import ModulePage from './components/ModulePage'
-import ProgressView from './components/ProgressView'
-import Completion from './components/Completion'
-import Receipt from './components/Receipt'
+import { useEffect, useState } from 'react'
 import { useStudent } from './state/StudentContext'
 import { allComplete } from './storage/types'
 import { href, useRoute } from './router'
+import LoginScreen from './ui/LoginScreen'
+import WelcomeModal from './ui/WelcomeModal'
+import WorkbookShell from './ui/WorkbookShell'
+import CompletionReceipt from './ui/CompletionReceipt'
+
+const WELCOME_SEEN_KEY = 'lfc:v2:welcome:'
 
 function Redirect({ to }: { to: string }) {
   useEffect(() => {
@@ -20,31 +19,63 @@ function Redirect({ to }: { to: string }) {
 export default function App() {
   const route = useRoute()
   const { ready, record } = useStudent()
+  const [welcomeOpen, setWelcomeOpen] = useState(false)
 
-  let body
+  // Ao abrir pela primeira vez com este estudante (ou logo após login), exibe o popup sobre a planilha
+  const handleEntered = () => {
+    setWelcomeOpen(true)
+    window.location.hash = href.sheet('se', 'guiado')
+  }
+
+  useEffect(() => {
+    if (!record) return
+    try {
+      const key = WELCOME_SEEN_KEY + record.id
+      if (!localStorage.getItem(key)) {
+        setWelcomeOpen(true)
+      }
+    } catch {
+      /* ignora */
+    }
+  }, [record])
+
+  const closeWelcome = () => {
+    setWelcomeOpen(false)
+    if (record) {
+      try {
+        localStorage.setItem(WELCOME_SEEN_KEY + record.id, '1')
+      } catch {
+        /* ignora */
+      }
+    }
+  }
+
   if (!ready) {
-    body = <div className="p-10 text-center text-sm text-muted">Carregando…</div>
-  } else if (!record) {
-    body = <Identify />
-  } else if (route.name === 'module') {
-    body = <ModulePage key={route.id} id={route.id} stage={route.stage} openGuide={route.openGuide} />
-  } else if (route.name === 'progress') {
-    body = <ProgressView />
-  } else if (route.name === 'done' || route.name === 'receipt') {
-    if (!allComplete(record)) {
-      body = <Redirect to={href.home} />
-    } else body = route.name === 'done' ? <Completion /> : record.receiptCode ? <Receipt /> : <Completion />
-  } else {
-    body = <Dashboard />
+    return (
+      <div className="flex h-dvh items-center justify-center bg-surface text-sm font-medium text-muted">
+        Carregando planilha…
+      </div>
+    )
+  }
+
+  if (!record) {
+    return <LoginScreen onEntered={handleEntered} />
+  }
+
+  if (route.name === 'receipt') {
+    if (!allComplete(record)) return <Redirect to={href.sheet('se', 'guiado')} />
+    return <CompletionReceipt />
   }
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <Header route={route} />
-      <div className="flex-1">{body}</div>
-      <footer className="no-print border-t border-line bg-white px-4 py-2.5 text-center text-xs text-muted">
-        Laboratório de Funções – Calc · Engenharia de Pesca · Professor Anderson Andrade
-      </footer>
-    </div>
+    <>
+      <WorkbookShell
+        key={`${route.id}-${route.stage}`}
+        id={route.id}
+        stage={route.stage}
+        onOpenWelcome={() => setWelcomeOpen(true)}
+      />
+      {welcomeOpen && <WelcomeModal studentName={record.name} onClose={closeWelcome} />}
+    </>
   )
 }

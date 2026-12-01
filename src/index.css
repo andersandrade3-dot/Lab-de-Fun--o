@@ -1,35 +1,35 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
   --color-brand: #16834a;
   --color-brand-dark: #11613a;
   --color-brand-light: #e8f5ec;
   --color-surface: #f5f7f6;
-  --color-surface-2: #edf2ef;
   --color-ink: #26332c;
   --color-muted: #718078;
   --color-line: #dce5df;
   --color-warn: #9a5706;
-  --color-warn-light: #fef6e7;
+  --color-warn-light: #fef5e7;
   --color-danger: #b42318;
-  --color-danger-light: #fef1f0;
+  --color-danger-light: #fdeeed;
 }
 
 html,
 body,
 #root {
-  min-height: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
 }
 
 body {
-  background: var(--color-surface);
+  background: #ffffff;
   color: var(--color-ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overflow-x: hidden;
 }
 
 button {
@@ -44,127 +44,84 @@ button:disabled {
   outline-offset: 2px;
 }
 
-@keyframes fade-up {
-  from {
-    opacity: 0;
-    transform: translateY(5px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+/* Grade de planilha em tela cheia */
+.calc-grid-wrap {
+  touch-action: pan-x pan-y;
+  user-select: none;
+  -webkit-user-select: none;
 }
-.fade-in {
-  animation: fade-up 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+.calc-grid-wrap.dragging {
+  touch-action: none;
+}
+.calc-grid-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.calc-grid-table th,
+.calc-grid-table td {
+  border-right: 1px solid #e5ece8;
+  border-bottom: 1px solid #e5ece8;
 }
 
-@keyframes pop {
+/* Scrollbar discreta nas abas */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes modal-in {
   from {
     opacity: 0;
-    transform: scale(0.98);
+    transform: translateY(8px) scale(0.98);
   }
   to {
     opacity: 1;
     transform: none;
   }
 }
-.pop {
-  animation: pop 0.14s ease-out;
+.modal-in {
+  animation: modal-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes bubble-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.bubble-in {
+  animation: bubble-in 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes pulse-ring {
+  0%,
+  100% {
+    box-shadow: inset 0 0 0 2px #16834a;
+  }
+  50% {
+    box-shadow: inset 0 0 0 2px #16834a, inset 0 0 0 5px rgba(22, 131, 74, 0.18);
+  }
+}
+.cell-target-pulse {
+  animation: pulse-ring 1.8s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fade-in,
-  .pop {
+  .modal-in,
+  .bubble-in,
+  .cell-target-pulse {
     animation: none;
   }
 }
 
-/* Janela de planilha estilo software moderno */
-.calc-window {
-  background: #fff;
-  border: 1px solid var(--color-line);
-  border-radius: 0.75rem;
-  box-shadow: 0 1px 2px rgba(22, 51, 36, 0.04);
-}
-
-.sheet-wrap {
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
-.sheet-wrap td,
-.sheet-wrap th {
-  border-right: 1px solid #e4ece7;
-  border-bottom: 1px solid #e4ece7;
-}
-.sheet-wrap tr:last-child td,
-.sheet-wrap tr:last-child th {
-  border-bottom: 0;
-}
-.sheet-wrap td:last-child,
-.sheet-wrap th:last-child {
-  border-right: 0;
-}
-
-/* Botões refinados */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem;
-  border-radius: 0.5rem;
-  padding: 0.5rem 0.9rem;
-  min-height: 2.375rem;
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1.25rem;
-  border: 1px solid var(--color-line);
-  background: #fff;
-  color: var(--color-ink);
-  transition: background-color 0.14s, border-color 0.14s, color 0.14s, transform 0.08s;
-}
-.btn:hover:not(:disabled) {
-  background: var(--color-surface);
-  border-color: #c2d4c8;
-}
-.btn:active:not(:disabled) {
-  transform: scale(0.99);
-}
-.btn:disabled {
-  opacity: 0.45;
-}
-.btn-primary {
-  background: var(--color-brand);
-  border-color: var(--color-brand);
-  color: #fff;
-}
-.btn-primary:hover:not(:disabled) {
-  background: var(--color-brand-dark);
-  border-color: var(--color-brand-dark);
-}
-.btn-soft {
-  background: var(--color-brand-light);
-  border-color: #c6e6d1;
-  color: var(--color-brand-dark);
-}
-.btn-soft:hover:not(:disabled) {
-  background: #d8efdf;
-  border-color: #a9d9ba;
-}
-
-.panel {
-  background: #fff;
-  border: 1px solid var(--color-line);
-  border-radius: 0.75rem;
-}
-
-/* Comprovante e impressão */
-.receipt-sheet {
-  background: #fff;
-  border: 1px solid var(--color-line);
-  border-radius: 0.75rem;
-}
-
+/* Impressão / PDF do comprovante */
 @page {
   size: A4 landscape;
   margin: 8mm;
@@ -172,7 +129,10 @@ button:disabled {
 
 @media print {
   html,
-  body {
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
     background: #fff !important;
   }
   .no-print {
@@ -184,7 +144,6 @@ button:disabled {
     box-shadow: none !important;
     width: 100% !important;
     max-width: none !important;
-    min-height: 0 !important;
     height: 192mm;
     break-inside: avoid;
   }

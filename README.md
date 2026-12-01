@@ -68,7 +68,7 @@ A navegação usa rotas por hash (`#/modulo/se/demonstracao`), então não é ne
 src/
   engine/      analisador, calculadora e validador de fórmulas
   content/     textos, tabelas e desafios dos seis módulos
-  components/  telas (identificação, painel, módulo, laboratório, acompanhamento, conclusão, comprovante)
+  ui/          simulador em tela cheia (login, popup inicial, planilha, balões guiados, acompanhamento, comprovante)
   storage/     modo local e Supabase
   state/       contexto do estudante, salvamento automático
 supabase/schema.sql   tabela, RLS e funções
