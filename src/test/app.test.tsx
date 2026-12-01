@@ -149,10 +149,28 @@ describe('simulador de planilha em tela cheia', () => {
 
     await screen.findByText('Fórmula correta')
     expect(cell(2, 1).textContent).toBe('REGULAR')
-    await user.click(screen.getByRole('button', { name: /Copiar para as demais linhas/ }))
+
+    // Arrasta a alça de preenchimento de C2 até C4 (parcial) e depois até C5!
+    const dragFillHandleTo = (targetCell: HTMLElement) => {
+      const handle = document.querySelector('[data-fill-handle]') as HTMLElement
+      expect(handle).toBeTruthy()
+      const wrap = handle.closest('.calc-grid-wrap') as HTMLElement
+      document.elementFromPoint = () => targetCell
+      fireEvent.pointerDown(handle, { pointerId: 1 })
+      fireEvent.pointerMove(wrap, { pointerId: 1, clientX: 5, clientY: 5 })
+      fireEvent.pointerUp(wrap, { pointerId: 1 })
+    }
+    dragFillHandleTo(cell(2, 3))
     expect(cell(2, 2).textContent).toBe('ATENÇÃO')
     expect(cell(2, 3).textContent).toBe('REGULAR')
+    expect(cell(2, 4).textContent).toBe('')
+
+    dragFillHandleTo(cell(2, 4))
     expect(cell(2, 4).textContent).toBe('ATENÇÃO')
+
+    // Ao clicar em C3 preenchida, a barra de fórmulas mostra a referência ajustada (B3)!
+    tapCell(cell(2, 2))
+    expect((screen.getByLabelText('Barra de fórmulas') as HTMLInputElement).value).toBe('=SE(B3<4;"ATENÇÃO";"REGULAR")')
 
     // Desafio SE: clicar em C2 abre o editor DENTRO da célula C2 e espelha na barra de fórmulas!
     await user.click(screen.getByRole('button', { name: /Ir para o Desafio/ }))
@@ -172,6 +190,14 @@ describe('simulador de planilha em tela cheia', () => {
     await typeAndVerify(user, '=SE(B2>=6,5;"OK";"CORRIGIR")', false)
     await screen.findByText('Fórmula correta')
     expect(cell(2, 1).textContent).toBe('OK')
+
+    // Duplo clique na alça de preenchimento autopreenche C2:C5!
+    const handlePractice = document.querySelector('[data-fill-handle]') as HTMLElement
+    expect(handlePractice).toBeTruthy()
+    fireEvent.doubleClick(handlePractice)
+    expect(cell(2, 2).textContent).toBe('CORRIGIR')
+    expect(cell(2, 3).textContent).toBe('OK')
+    expect(cell(2, 4).textContent).toBe('CORRIGIR')
 
     // Conclui SE e já avança para a aba SOMASE
     await user.click(screen.getByRole('button', { name: /Concluir SE e avançar/ }))

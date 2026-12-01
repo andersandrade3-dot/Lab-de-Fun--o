@@ -60,6 +60,14 @@ interface Props {
   pulseTargets?: boolean
   twoTapRange?: boolean
   editor: CellEditorProps
+  /** Ativa a alça de preenchimento arrastável na seleção atual */
+  canFill?: boolean
+  /** Destaca suavemente a alça quando há linhas restantes para preencher */
+  highlightFillHandle?: boolean
+  /** Chamado ao soltar a alça de preenchimento cobrindo de r1 até r2 (base 0) */
+  onFillRange?: (r1: number, r2: number) => void
+  /** Chamado ao dar duplo clique na alça de preenchimento (autopreenchimento) */
+  onAutoFill?: () => void
   /** Chamado ao digitar "=" com a célula selecionada no teclado */
   onTypeStart?: (ch: string) => void
   /** Balão flutuante de mensagens renderizado DENTRO da área da planilha */
@@ -81,15 +89,22 @@ export default function CalcGrid({
   pulseTargets,
   twoTapRange,
   editor,
+  canFill,
+  highlightFillHandle,
+  onFillRange,
+  onAutoFill,
   onTypeStart,
   bubble,
 }: Props) {
   const wrap = useRef<HTMLDivElement>(null)
   const drag = useRef<{ anchor: Pt; last: Pt } | null>(null)
+  const fillDrag = useRef<{ col: number; startR1: number; startR2: number; curRow: number } | null>(null)
   const [dragging, setDragging] = useState(false)
+  const [fillPreview, setFillPreview] = useState<{ col: number; r1: number; r2: number } | null>(null)
 
   const totalRows = Math.max(MIN_ROWS, data.cells.length + 6)
   const dataRows = def.rows.length
+  const rng = sel ? selRng(sel) : null
 
   const cellAt = (el: Element | null): Pt | null => {
     const td = el?.closest('[data-c]') as HTMLElement | null
@@ -101,6 +116,17 @@ export default function CalcGrid({
     // Não intercepta cliques dentro do balão flutuante nem dentro do editor da célula
     if ((e.target as Element).closest('[data-in-sheet-bubble]')) return
     if ((e.target as Element).closest('[data-cell-editor]')) return
+
+    // Arraste da alça de preenchimento (canto inferior direito da seleção)
+    if ((e.target as Element).closest('[data-fill-handle]') && canFill && rng) {
+      e.preventDefault()
+      e.stopPropagation()
+      fillDrag.current = { col: rng.c2, startR1: rng.r1, startR2: rng.r2, curRow: rng.r2 }
+      setFillPreview({ col: rng.c2, r1: rng.r1, r2: rng.r2 })
+      setDragging(true)
+      wrap.current?.setPointerCapture(e.pointerId)
+      return
+    }
 
     const colHead = (e.target as Element).closest('[data-colhead]') as HTMLElement | null
     if (colHead) {
@@ -128,6 +154,19 @@ export default function CalcGrid({
   }
 
   const onMove = (e: PointerEvent<HTMLDivElement>) => {
+    const fd = fillDrag.current
+    if (fd) {
+      const p = cellAt(document.elementFromPoint(e.clientX, e.clientY))
+      if (!p || p.r < 1 || p.r === fd.curRow) return
+      fd.curRow = p.r
+      setFillPreview({
+        col: fd.col,
+        r1: Math.min(fd.startR1, p.r),
+        r2: Math.max(fd.startR2, p.r),
+      })
+      return
+    }
+
     const d = drag.current
     if (!d) return
     const p = cellAt(document.elementFromPoint(e.clientX, e.clientY))
@@ -137,6 +176,24 @@ export default function CalcGrid({
   }
 
   const onUp = (e: PointerEvent<HTMLDivElement>) => {
+    const fd = fillDrag.current
+    if (fd) {
+      fillDrag.current = null
+      setFillPreview(null)
+      setDragging(false)
+      try {
+        wrap.current?.releasePointerCapture(e.pointerId)
+      } catch {
+        /* já liberado */
+      }
+      const r1 = Math.min(fd.startR1, fd.curRow)
+      const r2 = Math.max(fd.startR2, fd.curRow)
+      if (r1 !== fd.startR1 || r2 !== fd.startR2) {
+        onFillRange?.(r1, r2)
+      }
+      return
+    }
+
     const d = drag.current
     if (!d) return
     drag.current = null
@@ -184,8 +241,6 @@ export default function CalcGrid({
     onSelect(e.shiftKey ? { a: cur.a, f } : { a: f, f }, false)
   }
 
-  const rng = sel ? selRng(sel) : null
-
   const colVis = (c: number) => {
     if (c < 4) return ''
     if (c < 6) return 'hidden sm:table-cell'
@@ -195,10 +250,10 @@ export default function CalcGrid({
   return (
     <div
       ref={wrap}
-      className={`calc-grid-wrap relative flex-1 overflow-auto bg-white focus:outline-none ${dragging ? 'dragging' : ''}`}
+      className={`calc-grid-wrap relative flex-1 overflow-auto bg-white focus:outline-none ${dragging ? 'dragging' : ''} ${fillPreview ? 'cursor-crosshair' : ''}`}
       tabIndex={0}
       role="grid"
-      aria-label="Planilha interativa do Calc. Selecione células ou digite a fórmula diretamente na célula."
+      aria-label="Planilha interativa do Calc. Selecione células, digite fórmulas na célula ou arraste a alça de preenchimento."
       onPointerDown={onDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
@@ -282,6 +337,10 @@ export default function CalcGrid({
                     const rightEdge = isSel && c === rng!.c2
                     const isCorner = botEdge && rightEdge && !showLiveInput && !showLiveMirror
 
+                    const inFillPrev = Boolean(
+                      fillPreview && c === fillPreview.col && r >= fillPreview.r1 && r <= fillPreview.r2,
+                    )
+
                     const tintIdx = tints.findIndex((t) => inRng(t, c, r))
                     const tint = tintIdx >= 0 ? TINTS[tintIdx % TINTS.length] : null
                     const isTarget = !!targets?.some((t) => t.c === c && t.r === r)
@@ -306,18 +365,18 @@ export default function CalcGrid({
                     if (rightEdge) edges.push('inset -2px 0 0 0 #16834A')
                     if (!isSel && tint) edges.push(`inset 0 0 0 1px ${tint}80`)
 
-                    const bg = isSel
-                      ? '#E8F5EC'
-                      : tint
-                        ? `${tint}14`
-                        : state === 'used' && c < 4 && r > 0
-                          ? '#E8F5EC'
-                          : isHeader
-                            ? '#F6FAF7'
-                            : undefined
+                    const bg = inFillPrev
+                      ? '#d9f0e1'
+                      : isSel
+                        ? '#E8F5EC'
+                        : tint
+                          ? `${tint}14`
+                          : state === 'used' && c < 4 && r > 0
+                            ? '#E8F5EC'
+                            : isHeader
+                              ? '#F6FAF7'
+                              : undefined
 
-                    // Alinhamento da caixa flutuante de fórmula na célula:
-                    // Na coluna D no celular (borda direita), expande para a esquerda para não sair da tela!
                     const expandAlign = c === 3 ? 'right-0 lg:left-0 lg:right-auto' : 'left-0'
 
                     return (
@@ -331,17 +390,19 @@ export default function CalcGrid({
                           if (isEditorCell) editor.onActivate()
                         }}
                         className={`relative h-10 sm:h-9 px-2 sm:px-2.5 transition-colors ${
-                          showLiveInput || showLiveMirror ? 'overflow-visible z-20' : 'truncate'
-                        } ${colVis(c)} ${num ? 'text-right font-mono tabular-nums' : 'text-left'} ${
-                          isHeader ? 'font-semibold text-ink' : ''
-                        } ${state === 'ignored' && !ov && !isHeader && c < 4 ? 'text-muted/55' : ''} ${
-                          ov?.tone === 'result' ? 'font-bold text-brand-dark' : ''
-                        } ${ov?.tone === 'error' ? 'font-semibold text-danger' : ''} ${
-                          pulseTargets && isTarget && !isSel && !ov && !showLiveInput ? 'cell-target-pulse' : ''
-                        }`}
+                          showLiveInput || showLiveMirror || isCorner ? 'overflow-visible' : 'truncate'
+                        } ${showLiveInput || showLiveMirror ? 'z-20' : isCorner ? 'z-15' : ''} ${colVis(c)} ${
+                          num ? 'text-right font-mono tabular-nums' : 'text-left'
+                        } ${isHeader ? 'font-semibold text-ink' : ''} ${
+                          state === 'ignored' && !ov && !isHeader && c < 4 ? 'text-muted/55' : ''
+                        } ${ov?.tone === 'result' ? 'font-bold text-brand-dark' : ''} ${
+                          ov?.tone === 'error' ? 'font-semibold text-danger' : ''
+                        } ${pulseTargets && isTarget && !isSel && !ov && !showLiveInput ? 'cell-target-pulse' : ''}`}
                         style={{
                           backgroundColor: bg,
                           boxShadow: edges.length ? edges.join(', ') : undefined,
+                          outline: inFillPrev ? '2px dashed #16834A' : undefined,
+                          outlineOffset: inFillPrev ? -2 : undefined,
                         }}
                       >
                         {showLiveInput ? (
@@ -395,7 +456,7 @@ export default function CalcGrid({
                           </div>
                         ) : (
                           <>
-                            {text}
+                            <span className="block truncate">{text}</span>
                             {isTarget && !text && !isSel && (
                               <span className="pointer-events-none absolute inset-1.5 rounded border border-dashed border-brand/45 bg-brand-light/25" />
                             )}
@@ -404,12 +465,40 @@ export default function CalcGrid({
                             )}
                           </>
                         )}
-                        {isCorner && (
-                          <span
-                            aria-hidden
-                            className="pointer-events-none absolute -bottom-[3px] -right-[3px] z-10 h-2 w-2 rounded-[1px] border border-white bg-brand"
-                          />
-                        )}
+
+                        {/* Alça de preenchimento (arrastável e com duplo clique, igual ao Calc!) */}
+                        {isCorner &&
+                          (canFill ? (
+                            <span
+                              data-fill-handle
+                              role="button"
+                              tabIndex={0}
+                              aria-label="Alça de preenchimento: arraste ou dê duplo clique para copiar a fórmula para as demais linhas"
+                              title="Arraste a alça de preenchimento (ou dê duplo clique) para copiar a fórmula"
+                              onDoubleClick={(e) => {
+                                e.stopPropagation()
+                                onAutoFill?.()
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault()
+                                  onAutoFill?.()
+                                }
+                              }}
+                              className="absolute -bottom-3 -right-3 z-30 flex h-6 w-6 cursor-crosshair items-center justify-center"
+                            >
+                              <span
+                                className={`h-2.5 w-2.5 rounded-[1px] border-[1.5px] border-white bg-brand shadow-sm transition-transform hover:scale-125 ${
+                                  highlightFillHandle ? 'ring-4 ring-brand/30' : ''
+                                }`}
+                              />
+                            </span>
+                          ) : (
+                            <span
+                              aria-hidden
+                              className="pointer-events-none absolute -bottom-[3px] -right-[3px] z-10 h-2 w-2 rounded-[1px] border border-white bg-brand"
+                            />
+                          ))}
                       </td>
                     )
                   })}

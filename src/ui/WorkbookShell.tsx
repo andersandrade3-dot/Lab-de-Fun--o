@@ -74,7 +74,7 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
   const [formula, setFormula] = useState(progress.formula)
   const [target, setTarget] = useState<string | null>(progress.target)
   const [fb, setFb] = useState<Feedback | null>(null)
-  const [filled, setFilled] = useState(false)
+  const [filledRows, setFilledRows] = useState<number[]>([])
   const [sel, setSel] = useState<Sel | null>(null)
   const [caret, setCaret] = useState(progress.formula.length)
   const [hintLevel, setHintLevel] = useState(0)
@@ -140,6 +140,13 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
     if (progress.formula) {
       const res = validate(progress.formula, spec, data, isSe ? progress.target : resultAddr)
       setFb(res)
+      if (res.ok && isSe && progress.target) {
+        const ta = parseAddr(progress.target)
+        if (ta) {
+          setFilledRows([ta.r])
+          setSel({ a: { c: ta.c, r: ta.r }, f: { c: ta.c, r: ta.r } })
+        }
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -177,11 +184,20 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
     (f: string, t: string | null, save: boolean) => {
       const res = validate(f, spec, data, isSe ? t : resultAddr)
       setFb(res)
-      setFilled(false)
       if (res.value !== null) {
         // Fórmula calculou um valor: a célula passa a mostrar o resultado (como no Calc!)
         setEditingFormula(false)
         setCellActive(false)
+        const dest = isSe ? t : resultAddr
+        const da = dest ? parseAddr(dest) : null
+        if (da) {
+          setSel({ a: { c: da.c, r: da.r }, f: { c: da.c, r: da.r } })
+          setFilledRows(isSe && res.ok ? [da.r] : [])
+        } else {
+          setFilledRows([])
+        }
+      } else {
+        setFilledRows([])
       }
       if (save && res.status !== 'empty') {
         recordVerify(f, t, res.ok, res.ok && res.value !== null ? fmtResult(res.value, task.unit) : null)
@@ -195,7 +211,7 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
     setFormula('')
     setTarget(null)
     setFb(null)
-    setFilled(false)
+    setFilledRows([])
     setSel(null)
     setSi(0)
     setHead(head0)
@@ -310,11 +326,18 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
       return
     }
 
-    // Clicar diretamente na célula de destino (D2 nas agregações ou C2..C5 no SE) abre o editor dentro dela!
+    // Clicar diretamente na célula de destino (D2 nas agregações ou C2..C5 no SE)
+    // Se já estiver preenchida com resultado correto no SE, apenas seleciona para inspecionar a fórmula ou arrastar a alça;
+    // caso contrário, abre o editor diretamente dentro da célula!
     if (isSe && single && spec.kind === 'se' && g.c1 === spec.targetCol && spec.targetRows.includes(g.r1)) {
+      if (fb?.ok && filledRows.includes(g.r1)) {
+        lastPointRef.current = null
+        return
+      }
       const nextTarget = addrStr(g.c1, g.r1)
       setTarget(nextTarget)
       setFb(null)
+      setFilledRows([])
       lastPointRef.current = null
       activeEditorRef.current = 'cell'
       setEditingFormula(true)
@@ -378,7 +401,7 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
     setStepMsg(null)
     setStepInput('')
     setFb(null)
-    setFilled(false)
+    setFilledRows([])
   }
 
   const targetRow = target ? (parseAddr(target)?.r ?? null) : null
@@ -514,13 +537,38 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
             }
           : { label: 'Fazer o Guiado primeiro', onClick: () => go(href.sheet(id, 'guiado')) }
 
+  // ---------- alça de preenchimento (SE) ----------
+  const handleFillRange = (r1: number, r2: number) => {
+    if (spec.kind !== 'se' || !fb?.ok || targetRow === null) return
+    const covered = spec.targetRows.filter((r) => r >= r1 && r <= r2)
+    if (covered.length === 0) return
+    const merged = Array.from(new Set([...filledRows, ...covered])).sort((a, b) => a - b)
+    setFilledRows(merged)
+    setSel({
+      a: { c: spec.targetCol, r: merged[0] },
+      f: { c: spec.targetCol, r: merged[merged.length - 1] },
+    })
+  }
+
+  const handleAutoFill = () => {
+    if (spec.kind !== 'se' || !fb?.ok || targetRow === null) return
+    const all = [...spec.targetRows]
+    setFilledRows(all)
+    setSel({
+      a: { c: spec.targetCol, r: all[0] },
+      f: { c: spec.targetCol, r: all[all.length - 1] },
+    })
+  }
+
+  const allFilled = Boolean(spec.kind === 'se' && spec.targetRows.every((r) => filledRows.includes(r)))
+
   // ---------- sobreposições visuais na planilha ----------
   const overlay: Record<string, Overlay> = {}
   if (fb && fb.value !== null) {
     if (isSe && target && spec.kind === 'se') {
       overlay[target] = { text: fmtVal(fb.value), tone: 'result' }
-      if (filled && targetRow !== null) {
-        for (const r of spec.targetRows) {
+      if (targetRow !== null) {
+        for (const r of filledRows) {
           const v = calcOnly(shiftFormula(formula, r - targetRow), data)
           overlay[addrStr(spec.targetCol, r)] = { text: fmtVal(v), tone: 'result' }
         }
@@ -533,8 +581,8 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
   const rowState: Record<number, 'used' | 'ignored'> = {}
   if (fb) {
     if (isSe && spec.kind === 'se' && fb.value !== null) {
-      if (filled && targetRow !== null) {
-        for (const r of spec.targetRows) {
+      if (filledRows.length > 0 && targetRow !== null) {
+        for (const r of filledRows) {
           const v = calcOnly(shiftFormula(formula, r - targetRow), data)
           rowState[r] = v === spec.trueText ? 'used' : 'ignored'
         }
@@ -557,6 +605,31 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
   const pulseTargets = Boolean(
     isSe && !showIntro && ((labMode === 'guided' && curStep?.kind === 'target') || (labMode === 'free' && !target)),
   )
+  const canFill = Boolean(
+    spec.kind === 'se' &&
+      fb?.ok &&
+      targetRow !== null &&
+      !editingFormula &&
+      !cellActive &&
+      g &&
+      g.c1 === spec.targetCol &&
+      g.c2 === spec.targetCol &&
+      filledRows.some((r) => r >= g.r1 && r <= g.r2),
+  )
+
+  // Ao selecionar uma linha preenchida (ex.: C3, C4, C5), a barra de fórmulas exibe a fórmula ajustada daquela linha!
+  const displayBarFormula =
+    !editingFormula &&
+    !cellActive &&
+    spec.kind === 'se' &&
+    fb?.ok &&
+    targetRow !== null &&
+    singleSel &&
+    g &&
+    g.c1 === spec.targetCol &&
+    filledRows.includes(g.r1)
+      ? shiftFormula(formula, g.r1 - targetRow)
+      : formula
 
   const syncLabel =
     sync === 'saving'
@@ -719,7 +792,7 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
           </span>
           <input
             ref={barInputRef}
-            value={formula}
+            value={displayBarFormula}
             readOnly={labMode === 'guided'}
             onFocus={() => {
               if (labMode === 'free') {
@@ -807,6 +880,10 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
         targets={isSe ? targetPts : undefined}
         pulseTargets={pulseTargets}
         twoTapRange={expectsMultiRange}
+        canFill={canFill}
+        highlightFillHandle={canFill && !allFilled}
+        onFillRange={handleFillRange}
+        onAutoFill={handleAutoFill}
         editor={{
           addr: editCellAddr,
           value: formula,
@@ -866,8 +943,8 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
             onNextHint={() => setHintLevel((n) => n + 1)}
             fb={fb}
             resultText={resultText}
-            onFill={isSe ? () => setFilled(true) : undefined}
-            filled={filled}
+            onFill={isSe ? handleAutoFill : undefined}
+            filled={allFilled}
             nextAction={nextAction}
             canConclude={readyToConclude}
             isCompleted={mp.completed}

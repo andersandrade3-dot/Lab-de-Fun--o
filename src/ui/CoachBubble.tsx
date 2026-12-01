@@ -453,15 +453,23 @@ export default function CoachBubble(p: Props) {
 
                     <div className="flex flex-col gap-1.5 pt-1">
                       {p.onFill && (
-                        <button
-                          type="button"
-                          disabled={p.filled}
-                          onClick={p.onFill}
-                          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-brand/30 bg-white px-3 text-xs font-semibold text-brand-dark hover:bg-surface disabled:opacity-60"
-                        >
-                          <CopyCheck size={14} aria-hidden />
-                          {p.filled ? 'Copiada para as demais linhas' : 'Copiar para as demais linhas'}
-                        </button>
+                        <>
+                          {!p.filled && (
+                            <p className="text-[11px] font-medium text-brand-dark">
+                              Dica: arraste a <strong>alça verde</strong> no canto inferior direito de{' '}
+                              <span className="font-mono">{p.target ?? 'C2'}</span> (ou dê duplo clique nela) para preencher as demais linhas.
+                            </p>
+                          )}
+                          <button
+                            type="button"
+                            disabled={p.filled}
+                            onClick={p.onFill}
+                            className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-brand/30 bg-white px-3 text-xs font-semibold text-brand-dark hover:bg-surface disabled:opacity-60"
+                          >
+                            <CopyCheck size={14} aria-hidden />
+                            {p.filled ? 'Copiada para as demais linhas' : 'Copiar para as demais linhas'}
+                          </button>
+                        </>
                       )}
                       {p.nextAction && (
                         <button
