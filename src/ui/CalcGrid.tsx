@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react'
 import { Check } from 'lucide-react'
 import type { SheetDef } from '../content/modules'
 import type { SheetData } from '../engine/validate'
@@ -26,6 +26,26 @@ export interface Overlay {
   tone?: 'result' | 'error'
 }
 
+export interface CellEditorProps {
+  /** Endereço da célula onde a fórmula vive (ex.: "C2" ou "D2") */
+  addr: string | null
+  /** Valor atual da fórmula */
+  value: string
+  /** Mostra a fórmula dentro da célula (em edição ou em construção) em vez do resultado */
+  showingFormula: boolean
+  /** Permite digitar diretamente dentro da célula (input ativo) */
+  editable: boolean
+  /** Se o input interno da célula está montado e focado/editável */
+  active: boolean
+  inputRef: RefObject<HTMLInputElement>
+  placeholder?: string
+  onActivate: () => void
+  onChange: (value: string, caret: number) => void
+  onCaret: (caret: number) => void
+  onCommit: () => void
+  onFocus: () => void
+}
+
 export const TINTS = ['#1D6FE0', '#C2560A', '#7C3AED', '#0E7C6B', '#B91C68', '#9A6700']
 
 interface Props {
@@ -39,6 +59,9 @@ interface Props {
   targets?: Pt[]
   pulseTargets?: boolean
   twoTapRange?: boolean
+  editor: CellEditorProps
+  /** Chamado ao digitar "=" com a célula selecionada no teclado */
+  onTypeStart?: (ch: string) => void
   /** Balão flutuante de mensagens renderizado DENTRO da área da planilha */
   bubble?: ReactNode
 }
@@ -57,6 +80,8 @@ export default function CalcGrid({
   targets,
   pulseTargets,
   twoTapRange,
+  editor,
+  onTypeStart,
   bubble,
 }: Props) {
   const wrap = useRef<HTMLDivElement>(null)
@@ -73,8 +98,9 @@ export default function CalcGrid({
   }
 
   const onDown = (e: PointerEvent<HTMLDivElement>) => {
-    // Não intercepta cliques dentro do balão flutuante interno
+    // Não intercepta cliques dentro do balão flutuante nem dentro do editor da célula
     if ((e.target as Element).closest('[data-in-sheet-bubble]')) return
+    if ((e.target as Element).closest('[data-cell-editor]')) return
 
     const colHead = (e.target as Element).closest('[data-colhead]') as HTMLElement | null
     if (colHead) {
@@ -125,6 +151,17 @@ export default function CalcGrid({
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if ((e.target as Element).closest('[data-in-sheet-bubble]')) return
+    if ((e.target as Element).closest('[data-cell-editor]')) return
+    if (e.key === '=' && onTypeStart) {
+      e.preventDefault()
+      onTypeStart('=')
+      return
+    }
+    if (e.key === 'F2' && editor.editable) {
+      e.preventDefault()
+      editor.onActivate()
+      return
+    }
     const cur = sel ?? { a: { c: 0, r: 1 }, f: { c: 0, r: 1 } }
     const d: Record<string, [number, number]> = {
       ArrowUp: [0, -1],
@@ -161,7 +198,7 @@ export default function CalcGrid({
       className={`calc-grid-wrap relative flex-1 overflow-auto bg-white focus:outline-none ${dragging ? 'dragging' : ''}`}
       tabIndex={0}
       role="grid"
-      aria-label="Planilha interativa do Calc. Selecione células tocando, arrastando ou clicando na letra da coluna."
+      aria-label="Planilha interativa do Calc. Selecione células ou digite a fórmula diretamente na célula."
       onPointerDown={onDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
@@ -234,12 +271,16 @@ export default function CalcGrid({
                     const raw = c < 4 ? (data.cells[r]?.[c] ?? null) : null
                     const key = `${colName(c)}${r + 1}`
                     const ov = overlay[key]
+                    const isEditorCell = editor.addr === key
+                    const showLiveInput = isEditorCell && editor.editable && editor.active
+                    const showLiveMirror = isEditorCell && editor.showingFormula && !showLiveInput && editor.value.length > 0
+
                     const isSel = !!rng && inRng(rng, c, r)
                     const topEdge = isSel && r === rng!.r1
                     const botEdge = isSel && r === rng!.r2
                     const leftEdge = isSel && c === rng!.c1
                     const rightEdge = isSel && c === rng!.c2
-                    const isCorner = botEdge && rightEdge
+                    const isCorner = botEdge && rightEdge && !showLiveInput && !showLiveMirror
 
                     const tintIdx = tints.findIndex((t) => inRng(t, c, r))
                     const tint = tintIdx >= 0 ? TINTS[tintIdx % TINTS.length] : null
@@ -248,7 +289,7 @@ export default function CalcGrid({
 
                     let text = ''
                     let num = false
-                    if (ov) {
+                    if (ov && !showLiveInput && !showLiveMirror) {
                       text = ov.text
                       num = ov.tone === 'result' && /^[\d.,\sR$-]/.test(ov.text)
                     } else if (typeof raw === 'number') {
@@ -275,6 +316,10 @@ export default function CalcGrid({
                             ? '#F6FAF7'
                             : undefined
 
+                    // Alinhamento da caixa flutuante de fórmula na célula:
+                    // Na coluna D no celular (borda direita), expande para a esquerda para não sair da tela!
+                    const expandAlign = c === 3 ? 'right-0 lg:left-0 lg:right-auto' : 'left-0'
+
                     return (
                       <td
                         key={c}
@@ -282,21 +327,82 @@ export default function CalcGrid({
                         data-r={r}
                         role="gridcell"
                         aria-selected={isSel}
-                        className={`relative h-10 sm:h-9 truncate px-2 sm:px-2.5 transition-colors ${colVis(c)} ${
-                          num ? 'text-right font-mono tabular-nums' : 'text-left'
-                        } ${isHeader ? 'font-semibold text-ink' : ''} ${
-                          state === 'ignored' && !ov && !isHeader && c < 4 ? 'text-muted/55' : ''
-                        } ${ov?.tone === 'result' ? 'font-bold text-brand-dark' : ''} ${
-                          ov?.tone === 'error' ? 'font-semibold text-danger' : ''
-                        } ${pulseTargets && isTarget && !isSel && !ov ? 'cell-target-pulse' : ''}`}
+                        onDoubleClick={() => {
+                          if (isEditorCell) editor.onActivate()
+                        }}
+                        className={`relative h-10 sm:h-9 px-2 sm:px-2.5 transition-colors ${
+                          showLiveInput || showLiveMirror ? 'overflow-visible z-20' : 'truncate'
+                        } ${colVis(c)} ${num ? 'text-right font-mono tabular-nums' : 'text-left'} ${
+                          isHeader ? 'font-semibold text-ink' : ''
+                        } ${state === 'ignored' && !ov && !isHeader && c < 4 ? 'text-muted/55' : ''} ${
+                          ov?.tone === 'result' ? 'font-bold text-brand-dark' : ''
+                        } ${ov?.tone === 'error' ? 'font-semibold text-danger' : ''} ${
+                          pulseTargets && isTarget && !isSel && !ov && !showLiveInput ? 'cell-target-pulse' : ''
+                        }`}
                         style={{
                           backgroundColor: bg,
                           boxShadow: edges.length ? edges.join(', ') : undefined,
                         }}
                       >
-                        {text}
-                        {isTarget && !text && !isSel && (
-                          <span className="pointer-events-none absolute inset-1.5 rounded border border-dashed border-brand/45 bg-brand-light/25" />
+                        {showLiveInput ? (
+                          <div
+                            data-cell-editor
+                            className={`absolute top-0 bottom-0 z-30 flex items-center bg-white shadow-md ring-2 ring-brand ${expandAlign}`}
+                            style={{
+                              minWidth: '100%',
+                              width: `${Math.max(12, editor.value.length + 3)}ch`,
+                              maxWidth: 'min(420px, calc(100vw - 44px))',
+                            }}
+                          >
+                            <input
+                              ref={editor.inputRef}
+                              value={editor.value}
+                              onFocus={editor.onFocus}
+                              onChange={(e) =>
+                                editor.onChange(e.target.value, e.target.selectionStart ?? e.target.value.length)
+                              }
+                              onSelect={(e) => editor.onCaret(e.currentTarget.selectionStart ?? 0)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault()
+                                  editor.onCommit()
+                                }
+                              }}
+                              spellCheck={false}
+                              autoComplete="off"
+                              autoCapitalize="off"
+                              aria-label={`Editor da célula ${key}`}
+                              placeholder={editor.placeholder}
+                              className="h-full w-full bg-transparent px-2 font-mono text-xs font-medium text-ink focus:outline-none sm:text-sm"
+                            />
+                          </div>
+                        ) : showLiveMirror ? (
+                          <div
+                            data-cell-editor
+                            onClick={() => {
+                              if (editor.editable) editor.onActivate()
+                            }}
+                            title="Clique para editar nesta célula"
+                            className={`absolute top-0 bottom-0 z-25 flex items-center whitespace-nowrap bg-white px-2 font-mono text-xs font-medium text-brand-dark shadow-sm ring-2 ring-brand sm:text-sm ${expandAlign} ${
+                              editor.editable ? 'cursor-text' : ''
+                            }`}
+                            style={{
+                              minWidth: '100%',
+                              maxWidth: 'min(420px, calc(100vw - 44px))',
+                            }}
+                          >
+                            <span className="truncate">{editor.value}</span>
+                          </div>
+                        ) : (
+                          <>
+                            {text}
+                            {isTarget && !text && !isSel && (
+                              <span className="pointer-events-none absolute inset-1.5 rounded border border-dashed border-brand/45 bg-brand-light/25" />
+                            )}
+                            {isEditorCell && !text && !isTarget && editor.editable && (
+                              <span className="pointer-events-none text-[11px] font-mono text-muted/60">=...</span>
+                            )}
+                          </>
                         )}
                         {isCorner && (
                           <span
@@ -313,7 +419,7 @@ export default function CalcGrid({
           </tbody>
         </table>
 
-        {/* Mensagem flutuante DENTRO da planilha (à direita da tabela no desktop; ancorada na base no celular/tablet) */}
+        {/* Mensagem flutuante DENTRO da planilha */}
         {bubble}
       </div>
     </div>

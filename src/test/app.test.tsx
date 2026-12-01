@@ -143,6 +143,8 @@ describe('simulador de planilha em tela cheia', () => {
     await user.click(screen.getByRole('button', { name: /^Inserir$/ }))
     await user.type(stepInput(), 'REGULAR')
     await user.click(screen.getByRole('button', { name: /^Inserir$/ }))
+    // Fórmula em construção aparece espelhada dentro da própria célula C2!
+    expect(cell(2, 1).textContent).toBe('=SE(B2<4;"ATENÇÃO";"REGULAR"')
     await user.click(screen.getByRole('button', { name: /Fechar \) e calcular/ }))
 
     await screen.findByText('Fórmula correta')
@@ -152,17 +154,24 @@ describe('simulador de planilha em tela cheia', () => {
     expect(cell(2, 3).textContent).toBe('REGULAR')
     expect(cell(2, 4).textContent).toBe('ATENÇÃO')
 
-    // Desafio SE com teclado rápido e toque
+    // Desafio SE: clicar em C2 abre o editor DENTRO da célula C2 e espelha na barra de fórmulas!
     await user.click(screen.getByRole('button', { name: /Ir para o Desafio/ }))
     tapCell(cell(2, 1))
-    await user.click(screen.getByRole('button', { name: '=SE(' }))
+    const cellEditorC2 = screen.getByLabelText('Editor da célula C2') as HTMLInputElement
+    await user.click(cellEditorC2)
+    await user.paste('=SE(')
+    expect((screen.getByLabelText('Barra de fórmulas') as HTMLInputElement).value).toBe('=SE(')
     tapCell(cell(1, 1))
+    expect(cellEditorC2.value).toBe('=SE(B2')
     expect((screen.getByLabelText('Barra de fórmulas') as HTMLInputElement).value).toBe('=SE(B2')
 
     await typeAndVerify(user, '=SE(B2>=6.5;"OK";"CORRIGIR")', false)
     expect(screen.getByText(/separador decimal é a vírgula/i)).toBeTruthy()
+    // Erro de sintaxe mantém a fórmula visível dentro da célula
+    expect(cell(2, 1).textContent).toBe('=SE(B2>=6.5;"OK";"CORRIGIR")')
     await typeAndVerify(user, '=SE(B2>=6,5;"OK";"CORRIGIR")', false)
     await screen.findByText('Fórmula correta')
+    expect(cell(2, 1).textContent).toBe('OK')
 
     // Conclui SE e já avança para a aba SOMASE
     await user.click(screen.getByRole('button', { name: /Concluir SE e avançar/ }))
@@ -192,9 +201,22 @@ describe('simulador de planilha em tela cheia', () => {
     await screen.findByText('Fórmula correta')
     expect(screen.getAllByText('33 kg').length).toBeGreaterThan(0)
 
+    // Desafio SOMASE: digitar diretamente DENTRO da célula D2 + clicar na coluna para inserir intervalo!
     await user.click(screen.getByRole('button', { name: /Ir para o Desafio/ }))
-    await typeAndVerify(user, '=SOMASE(A2:A7;"B";C2:C7)')
+    tapCell(cell(3, 1))
+    const cellEditorD2 = screen.getByLabelText('Editor da célula D2') as HTMLInputElement
+    await user.click(cellEditorD2)
+    await user.paste('=SOMASE(')
+    tapColumn(0)
+    expect(cellEditorD2.value).toBe('=SOMASE(A2:A7')
+    await user.paste(';"B";')
+    tapColumn(2)
+    expect(cellEditorD2.value).toBe('=SOMASE(A2:A7;"B";C2:C7')
+    await user.paste(')')
+    expect((screen.getByLabelText('Barra de fórmulas') as HTMLInputElement).value).toBe('=SOMASE(A2:A7;"B";C2:C7)')
+    await user.keyboard('{Enter}')
     await screen.findByText('Fórmula correta')
+    expect(cell(3, 1).textContent).toBe('54 kg')
     await user.click(screen.getByRole('button', { name: /Concluir SOMASE e avançar/ }))
 
     // 5. Aba 3 – SOMASES

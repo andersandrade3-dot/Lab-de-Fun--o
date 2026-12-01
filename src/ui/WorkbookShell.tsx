@@ -79,6 +79,10 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
   const [caret, setCaret] = useState(progress.formula.length)
   const [hintLevel, setHintLevel] = useState(0)
 
+  // Controle de edição espelhada (barra de fórmulas <-> dentro da célula)
+  const [editingFormula, setEditingFormula] = useState(false)
+  const [cellActive, setCellActive] = useState(false)
+
   // Estado passo a passo
   const [si, setSi] = useState(0)
   const [head, setHead] = useState(head0)
@@ -87,8 +91,10 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
   const [stepMsg, setStepMsg] = useState<string | null>(null)
   const [stepInput, setStepInput] = useState('')
 
-  const inputRef = useRef<HTMLInputElement>(null)
-  const pendingCaret = useRef<number | null>(null)
+  const barInputRef = useRef<HTMLInputElement>(null)
+  const cellInputRef = useRef<HTMLInputElement>(null)
+  const activeEditorRef = useRef<'bar' | 'cell'>('bar')
+  const pendingFocusRef = useRef<{ where: 'bar' | 'cell'; caret: number } | null>(null)
   const lastPointRef = useRef<{ start: number; len: number; pt: Pt } | null>(null)
 
   const targetColName = spec.kind === 'se' ? task.sheet.headers[spec.targetCol] || 'Classificação' : ''
@@ -100,6 +106,11 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
     () => (spec.kind === 'se' ? spec.targetRows.map((r) => ({ c: spec.targetCol, r })) : []),
     [spec],
   )
+
+  const editCellAddr = isSe ? target : resultAddr
+
+  const getActiveInput = (): HTMLInputElement | null =>
+    activeEditorRef.current === 'cell' && cellInputRef.current ? cellInputRef.current : barInputRef.current
 
   // Fecha menu de usuário ao clicar fora
   useEffect(() => {
@@ -133,15 +144,18 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Devolve foco e posição do cursor ao editor ativo (célula ou barra) após inserção/ativação
   useEffect(() => {
-    if (pendingCaret.current !== null && inputRef.current) {
-      const p = pendingCaret.current
-      pendingCaret.current = null
-      inputRef.current.focus()
-      inputRef.current.setSelectionRange(p, p)
-      setCaret(p)
-    }
-  }, [formula])
+    const p = pendingFocusRef.current
+    if (!p) return
+    const el = p.where === 'cell' ? cellInputRef.current : barInputRef.current
+    if (!el) return
+    pendingFocusRef.current = null
+    el.focus()
+    const pos = Math.min(p.caret, el.value.length)
+    el.setSelectionRange(pos, pos)
+    setCaret(pos)
+  }, [formula, cellActive, labMode])
 
   const recordVerify = useCallback(
     (f: string, t: string | null, ok: boolean, result: string | null) => {
@@ -164,6 +178,11 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
       const res = validate(f, spec, data, isSe ? t : resultAddr)
       setFb(res)
       setFilled(false)
+      if (res.value !== null) {
+        // Fórmula calculou um valor: a célula passa a mostrar o resultado (como no Calc!)
+        setEditingFormula(false)
+        setCellActive(false)
+      }
       if (save && res.status !== 'empty') {
         recordVerify(f, t, res.ok, res.ok && res.value !== null ? fmtResult(res.value, task.unit) : null)
       }
@@ -185,23 +204,55 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
     setStepMsg(null)
     setStepInput('')
     setHintLevel(0)
+    setEditingFormula(false)
+    setCellActive(false)
     lastPointRef.current = null
   }, [head0])
 
   const switchMode = (m: LabMode) => {
     if (m === labMode) return
-    if (m === 'guided') reset()
+    if (m === 'guided') {
+      reset()
+    } else {
+      setEditingFormula(true)
+    }
     setLabMode(m)
+  }
+
+  const activateCellEditor = (initialFormula?: string) => {
+    if (showIntro) setShowIntro(false)
+    if (labMode === 'guided') setLabMode('free')
+    if (isSe && !target && spec.kind === 'se') {
+      setTarget(addrStr(spec.targetCol, spec.targetRows[0]))
+    }
+    const nextVal = initialFormula !== undefined ? initialFormula : formula
+    if (initialFormula !== undefined) setFormula(initialFormula)
+    activeEditorRef.current = 'cell'
+    setEditingFormula(true)
+    setCellActive(true)
+    pendingFocusRef.current = { where: 'cell', caret: nextVal.length }
+  }
+
+  const handleFormulaChange = (nextVal: string, nextCaret: number, from: 'bar' | 'cell') => {
+    lastPointRef.current = null
+    activeEditorRef.current = from
+    if (showIntro) setShowIntro(false)
+    setEditingFormula(true)
+    if (from === 'bar') setCellActive(false)
+    setFormula(nextVal)
+    setCaret(nextCaret)
   }
 
   const insertToken = (tok: string) => {
     lastPointRef.current = null
     if (showIntro) setShowIntro(false)
-    const input = inputRef.current
+    setEditingFormula(true)
+    const where = cellActive ? 'cell' : activeEditorRef.current
+    const input = where === 'cell' && cellInputRef.current ? cellInputRef.current : barInputRef.current
     const start = input?.selectionStart ?? formula.length
     const end = input?.selectionEnd ?? formula.length
     const next = formula.slice(0, start) + tok + formula.slice(end)
-    pendingCaret.current = start + tok.length
+    pendingFocusRef.current = { where, caret: start + tok.length }
     setFormula(next)
     setCaret(start + tok.length)
   }
@@ -217,9 +268,11 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
     if (!commit || labMode === 'guided' || showIntro) return
     const g = selRng(s)
     const single = g.c1 === g.c2 && g.r1 === g.r2
-    const input = inputRef.current
+    const clickedAddr = single ? addrStr(g.c1, g.r1) : null
+    const input = getActiveInput()
     const start = input?.selectionStart ?? formula.length
     const end = input?.selectionEnd ?? formula.length
+    const where: 'bar' | 'cell' = cellActive ? 'cell' : activeEditorRef.current
 
     // 2º toque na mesma coluna estende A2 -> A2:A6 no modo livre
     const prev = lastPointRef.current
@@ -240,8 +293,9 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
         r2: Math.max(prev.pt.r, g.r1),
       })
       const next = formula.slice(0, prev.start) + upgraded + formula.slice(start)
-      pendingCaret.current = prev.start + upgraded.length
+      pendingFocusRef.current = { where, caret: prev.start + upgraded.length }
       lastPointRef.current = null
+      setEditingFormula(true)
       setFormula(next)
       setSel({ a: prev.pt, f: { c: g.c1, r: g.r1 } })
       return
@@ -249,16 +303,36 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
 
     if (isPointingContext(formula, start)) {
       const ref = rangeStr(g)
-      pendingCaret.current = start + ref.length
+      pendingFocusRef.current = { where, caret: start + ref.length }
+      setEditingFormula(true)
       setFormula(formula.slice(0, start) + ref + formula.slice(end))
       lastPointRef.current = single && !isSe ? { start, len: ref.length, pt: { c: g.c1, r: g.r1 } } : null
-    } else if (isSe && single && spec.kind === 'se' && g.c1 === spec.targetCol && spec.targetRows.includes(g.r1)) {
-      setTarget(addrStr(g.c1, g.r1))
+      return
+    }
+
+    // Clicar diretamente na célula de destino (D2 nas agregações ou C2..C5 no SE) abre o editor dentro dela!
+    if (isSe && single && spec.kind === 'se' && g.c1 === spec.targetCol && spec.targetRows.includes(g.r1)) {
+      const nextTarget = addrStr(g.c1, g.r1)
+      setTarget(nextTarget)
       setFb(null)
       lastPointRef.current = null
-    } else {
-      lastPointRef.current = null
+      activeEditorRef.current = 'cell'
+      setEditingFormula(true)
+      setCellActive(true)
+      pendingFocusRef.current = { where: 'cell', caret: formula.length }
+      return
     }
+
+    if (!isSe && single && clickedAddr === resultAddr) {
+      lastPointRef.current = null
+      activeEditorRef.current = 'cell'
+      setEditingFormula(true)
+      setCellActive(true)
+      pendingFocusRef.current = { where: 'cell', caret: formula.length }
+      return
+    }
+
+    lastPointRef.current = null
   }
 
   // ---------- modo guiado ----------
@@ -281,7 +355,11 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
     setStepMsg(null)
     setStepInput('')
     setSel(null)
-    setFormula(buildGuided(nh, na, si + 1))
+    const built = buildGuided(nh, na, si + 1)
+    setFormula(built)
+    // Espelha a fórmula em construção dentro da célula ao vivo!
+    setEditingFormula(Boolean(built))
+    setCellActive(false)
     setFb(null)
   }
 
@@ -293,7 +371,10 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
     setHead(h.head)
     setArgs(h.args)
     setTarget(h.target)
-    setFormula(buildGuided(h.head, h.args, h.si))
+    const built = buildGuided(h.head, h.args, h.si)
+    setFormula(built)
+    setEditingFormula(Boolean(built))
+    setCellActive(false)
     setStepMsg(null)
     setStepInput('')
     setFb(null)
@@ -490,7 +571,7 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
     <div className="flex h-dvh flex-col overflow-hidden bg-white">
       {/* 1. Barra superior estilo LibreOffice Calc / Excel Web */}
       <header className="flex h-12 shrink-0 items-center gap-2 bg-brand-dark px-2.5 text-white sm:px-4">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex min-w-0 items-center gap-2">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-white/15">
             <Table2 size={16} aria-hidden />
           </span>
@@ -577,7 +658,7 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
             {userOpen && (
               <div
                 role="menu"
-                className="modal-in absolute right-0 mt-2 w-72 rounded-xl border border-line bg-white p-3.5 text-ink shadow-xl z-50"
+                className="modal-in absolute right-0 z-50 mt-2 w-72 rounded-xl border border-line bg-white p-3.5 text-ink shadow-xl"
               >
                 <div className="text-sm font-bold">{record.name}</div>
                 <div className="text-xs text-muted">Turma {record.className}</div>
@@ -623,7 +704,7 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
         </div>
       </header>
 
-      {/* 2. Barra de fórmulas do Calc */}
+      {/* 2. Barra de fórmulas do Calc (sincronizada em tempo real com a célula) */}
       <div className="shrink-0 border-b border-line bg-[#fafbf9] px-2 py-1.5 sm:px-3">
         <div className="flex items-center gap-1.5 sm:gap-2">
           <div
@@ -637,15 +718,17 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
             fx
           </span>
           <input
-            ref={inputRef}
+            ref={barInputRef}
             value={formula}
             readOnly={labMode === 'guided'}
-            onChange={(e) => {
-              lastPointRef.current = null
-              if (showIntro) setShowIntro(false)
-              setFormula(e.target.value)
-              setCaret(e.target.selectionStart ?? e.target.value.length)
+            onFocus={() => {
+              if (labMode === 'free') {
+                activeEditorRef.current = 'bar'
+                setCellActive(false)
+                if (formula) setEditingFormula(true)
+              }
             }}
+            onChange={(e) => handleFormulaChange(e.target.value, e.target.selectionStart ?? e.target.value.length, 'bar')}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && labMode === 'free') {
@@ -657,7 +740,11 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
             autoComplete="off"
             autoCapitalize="off"
             aria-label="Barra de fórmulas"
-            placeholder={labMode === 'guided' ? 'A fórmula aparece aqui conforme você avança nos passos' : `Digite a fórmula, ex.: =${mod.name}(...`}
+            placeholder={
+              labMode === 'guided'
+                ? 'A fórmula aparece aqui e na célula conforme você avança'
+                : `Digite aqui ou direto na célula ${editCellAddr ?? 'C2'} (ex.: =${mod.name}(...)`
+            }
             className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-white px-2.5 font-mono text-xs text-ink read-only:bg-surface/70 focus:border-brand focus:outline-none sm:px-3 sm:text-sm"
           />
           {labMode === 'free' && (
@@ -684,7 +771,7 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
 
         {/* Teclado rápido de símbolos no modo de digitação (celular/tablet/PC) */}
         {labMode === 'free' && (
-          <div className="mt-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar" aria-label="Atalhos de fórmula">
+          <div className="no-scrollbar mt-1.5 flex items-center gap-1 overflow-x-auto" aria-label="Atalhos de fórmula">
             {!formula.trim().startsWith('=') && (
               <button
                 type="button"
@@ -708,7 +795,7 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
         )}
       </div>
 
-      {/* 3. Planilha em tela cheia com mensagens interativas DENTRO dela */}
+      {/* 3. Planilha em tela cheia com editor DENTRO da célula e mensagens interativas */}
       <CalcGrid
         def={task.sheet}
         data={data}
@@ -720,6 +807,28 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
         targets={isSe ? targetPts : undefined}
         pulseTargets={pulseTargets}
         twoTapRange={expectsMultiRange}
+        editor={{
+          addr: editCellAddr,
+          value: formula,
+          showingFormula: editingFormula || (Boolean(formula) && (!fb || fb.value === null)),
+          editable: labMode === 'free',
+          active: labMode === 'free' && cellActive,
+          inputRef: cellInputRef,
+          placeholder: `=${mod.name}(`,
+          onActivate: () => activateCellEditor(),
+          onChange: (val, pos) => handleFormulaChange(val, pos, 'cell'),
+          onCaret: (pos) => setCaret(pos),
+          onCommit: verifyFree,
+          onFocus: () => {
+            activeEditorRef.current = 'cell'
+            setEditingFormula(true)
+          },
+        }}
+        onTypeStart={(ch) => {
+          if (labMode === 'free' || (!showIntro && stage === 'guiado')) {
+            activateCellEditor(ch)
+          }
+        }}
         bubble={
           <CoachBubble
             mod={mod}
@@ -770,7 +879,7 @@ export default function WorkbookShell({ id, stage, onOpenWelcome }: Props) {
       {/* 4. Barra inferior de abas de planilhas (estilo LibreOffice Calc) */}
       <footer className="flex h-11 shrink-0 items-center justify-between gap-2 border-t border-line bg-[#edf2ef] px-2">
         <nav
-          className="flex h-full items-end gap-1 overflow-x-auto no-scrollbar"
+          className="no-scrollbar flex h-full items-end gap-1 overflow-x-auto"
           aria-label="Abas das seis funções"
         >
           {MODULE_LIST.map((m) => {

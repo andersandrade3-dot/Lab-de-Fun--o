@@ -524,8 +524,8 @@ function FreeGuide({
   if (!formula.trim().startsWith('=')) {
     return (
       <p className="text-xs leading-relaxed text-ink sm:text-sm">
-        Digite na barra de fórmulas acima (ou toque em{' '}
-        <span className="font-mono font-bold text-brand-dark">={name}(</span> no atalho).
+        Clique na célula <strong>{target ?? 'D2'}</strong> ou na barra de fórmulas para digitar{' '}
+        <span className="font-mono font-bold text-brand-dark">={name}(</span>.
       </p>
     )
   }
